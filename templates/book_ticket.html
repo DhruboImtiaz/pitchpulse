@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Book Tickets - PitchPulse{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-6">
+        <div class="card shadow-sm">
+            <div class="card-body p-4">
+                <h1 class="h4 page-title mb-3">Book Match Tickets</h1>
+
+                <div class="bg-light border rounded p-3 mb-4">
+                    <div class="fw-bold fs-5 mb-1">
+                        {{ match.home_club_name }} vs {{ match.away_club_name }}
+                    </div>
+                    <div class="small text-muted">
+                        Date: {{ match.match_date }} &middot; Kickoff: {{ match.kickoff_time | format_time }}<br>
+                        Venue: {{ match.venue }}
+                    </div>
+                    <hr class="my-2">
+                    <div class="d-flex justify-content-between small">
+                        <span>Ticket Price: <strong>${{ match.ticket_price | format_money }}</strong></span>
+                        <span>Remaining Tickets: <strong>{{ match.remaining_tickets }} / {{ match.capacity }}</strong></span>
+                    </div>
+                </div>
+
+                {% if match.remaining_tickets <= 0 %}
+                    <div class="alert alert-danger mb-3">
+                        This match is currently <strong>Sold Out</strong>.
+                    </div>
+                    <a href="{{ url_for('fan.fan_matches') }}" class="btn btn-outline-secondary">Back to Matches</a>
+                {% else %}
+                    <form method="post" action="{{ url_for('fan.book_ticket', match_id=match.match_id) }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+                        <div class="mb-3">
+                            <label for="quantity" class="form-label fw-semibold">Number of Tickets</label>
+                            <input
+                                id="quantity"
+                                name="quantity"
+                                type="number"
+                                min="1"
+                                max="{{ match.remaining_tickets }}"
+                                step="1"
+                                value="1"
+                                class="form-control"
+                                data-unit-price="{{ match.ticket_price | format_money }}"
+                                required
+                            >
+                        </div>
+
+                        <div class="mb-4">
+                            <div class="d-flex justify-content-between align-items-center p-2 border rounded bg-white">
+                                <span class="fw-semibold">Estimated Total Cost</span>
+                                <span id="totalCostDisplay" class="fs-5 fw-bold text-success">
+                                    ${{ match.ticket_price | format_money }}
+                                </span>
+                            </div>
+                            <div class="form-text">Final price and seat availability are verified on the server.</div>
+                        </div>
+
+                        <div class="d-flex gap-2">
+                            <button type="submit" class="btn btn-pitch">Confirm Booking</button>
+                            <a href="{{ url_for('fan.fan_matches') }}" class="btn btn-outline-secondary">Cancel</a>
+                        </div>
+                    </form>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    // Update the displayed total cost estimate when the fan changes ticket quantity.
+    const quantityInput = document.getElementById("quantity");
+    const totalDisplay = document.getElementById("totalCostDisplay");
+    if (quantityInput && totalDisplay) {
+        const unitPrice = parseFloat(quantityInput.dataset.unitPrice) || 0;
+        quantityInput.addEventListener("input", function () {
+            const qty = parseInt(quantityInput.value, 10);
+            const total = qty > 0 ? qty * unitPrice : 0;
+            totalDisplay.textContent = "$" + total.toFixed(2);
+        });
+    }
+</script>
+{% endblock %}

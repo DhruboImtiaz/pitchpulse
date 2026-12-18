@@ -2,30 +2,52 @@
 {% block title %}Login - PitchPulse{% endblock %}
 
 {% block content %}
-<div class="card" style="max-width: 440px;">
-  <h1>Sign In</h1>
-  <form method="post" action="{{ url_for('auth.login') }}">
-    <div class="field">
-      <label for="role">Role</label>
-      <select id="role" name="role" required>
-        <option value="club" {% if role == 'club' %}selected{% endif %}>Club</option>
-        <option value="fan" {% if role == 'fan' %}selected{% endif %}>Fan</option>
-      </select>
+<div class="row justify-content-center mt-4">
+    <div class="col-md-5">
+        <div class="card shadow-sm">
+            <div class="card-body p-4">
+                <h1 class="h4 page-title mb-1">PitchPulse Login</h1>
+                <p class="text-muted small mb-4">Sign in as a Football Club or a Fan</p>
+
+                <form method="post" action="{{ url_for('auth.login') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+                    <div class="mb-3">
+                        <label for="role" class="form-label fw-semibold">Account Role</label>
+                        <select id="role" name="role" class="form-select" required>
+                            <option value="club" {% if selected_role == 'club' %}selected{% endif %}>Club</option>
+                            <option value="fan" {% if selected_role == 'fan' %}selected{% endif %}>Fan</option>
+                        </select>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="email" class="form-label fw-semibold">Email Address</label>
+                        <input
+                            id="email"
+                            name="email"
+                            type="email"
+                            class="form-control"
+                            value="{{ email }}"
+                            placeholder="e.g. barcelona@example.com"
+                            required
+                        >
+                    </div>
+
+                    <div class="mb-4">
+                        <label for="password" class="form-label fw-semibold">Password</label>
+                        <input
+                            id="password"
+                            name="password"
+                            type="password"
+                            class="form-control"
+                            required
+                        >
+                    </div>
+
+                    <button type="submit" class="btn btn-pitch w-100">Login</button>
+                </form>
+            </div>
+        </div>
     </div>
-    <div class="field">
-      <label for="email">Email</label>
-      <input id="email" name="email" type="email" value="{{ email }}" required>
-    </div>
-    <div class="field">
-      <label for="password">Password</label>
-      <input id="password" name="password" type="password" minlength="6" required>
-    </div>
-    <button type="submit" class="btn">Log In</button>
-  </form>
-  <p class="muted" style="margin-top: 1rem;">
-    New here?
-    <a href="{{ url_for('auth.register_fan') }}">Register as Fan</a> &middot;
-    <a href="{{ url_for('auth.register_club') }}">Register as Club</a>
-  </p>
 </div>
 {% endblock %}

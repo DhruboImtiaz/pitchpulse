@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Error {{ code }} - PitchPulse{% endblock %}
+
+{% block content %}
+<div class="card shadow-sm">
+    <div class="card-body p-4">
+        <h1 class="h4 text-danger mb-2">Error {{ code }}</h1>
+        <p class="mb-3">{{ message }}</p>
+        <a href="{{ url_for('auth.index') }}" class="btn btn-pitch btn-sm">Go Back Home</a>
+    </div>
+</div>
+{% endblock %}

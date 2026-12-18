@@ -1,43 +1,38 @@
-"""PitchPulse Flask application factory."""
+"""PitchPulse Flask application entry point.
 
-from datetime import date, datetime, time, timedelta
+Registers the three route modules:
+  - auth_routes.py : Login, Logout, and session/CSRF helpers
+  - club_routes.py : Club Dashboard, Feature 4 (Matches & Results), Feature 8 (Ticket Sales)
+  - fan_routes.py  : Fan Feed (Feature 7), Matches (Feature 4), Ticket Booking (Feature 8)
+"""
+
+from datetime import datetime, time, timedelta
 from decimal import Decimal
-from flask import Flask, flash, redirect, render_template, request, url_for
-import pymysql
 
-from config import Config
-from db import friendly_db_error
-from blueprints.auth import auth_bp
-from blueprints.contracts import contracts_bp
-from blueprints.matches import matches_bp
-from blueprints.tickets import tickets_bp
+from flask import Flask, render_template
 
+import config
+from auth_routes import auth_bp, get_csrf_token
+from club_routes import club_bp
+from fan_routes import fan_bp
 
-def format_money(value) -> str:
-    if value is None:
-        return "0.00"
-    return f"{Decimal(str(value)):.2f}"
+app = Flask(__name__)
+app.secret_key = config.SECRET_KEY
 
-
-def format_date(value) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, datetime):
-        return value.strftime("%Y-%m-%d")
-    if isinstance(value, date):
-        return value.strftime("%Y-%m-%d")
-    return str(value)
+app.register_blueprint(auth_bp)
+app.register_blueprint(club_bp)
+app.register_blueprint(fan_bp)
 
 
-def format_datetime(value) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, datetime):
-        return value.strftime("%Y-%m-%d %H:%M")
-    return str(value)
+@app.context_processor
+def inject_template_globals():
+    """Make csrf_token available in all Jinja2 templates."""
+    return {"csrf_token": get_csrf_token()}
 
 
-def format_time(value) -> str:
+@app.template_filter("format_time")
+def format_time(value):
+    """Format a MySQL TIME (timedelta) or Python time as HH:MM."""
     if value is None:
         return ""
     if isinstance(value, timedelta):
@@ -50,44 +45,33 @@ def format_time(value) -> str:
     return str(value)
 
 
-def create_app() -> Flask:
-    app = Flask(__name__)
-    app.config.from_object(Config)
-
-    # Register formatting filters
-    app.jinja_env.filters["money"] = format_money
-    app.jinja_env.filters["fmt_date"] = format_date
-    app.jinja_env.filters["fmt_datetime"] = format_datetime
-    app.jinja_env.filters["fmt_time"] = format_time
-
-    # Register blueprints
-    app.register_blueprint(auth_bp)
-    app.register_blueprint(contracts_bp)
-    app.register_blueprint(matches_bp)
-    app.register_blueprint(tickets_bp)
-
-    @app.errorhandler(403)
-    def forbidden(_err):
-        return render_template("403.html"), 403
-
-    @app.errorhandler(404)
-    def not_found(_err):
-        return render_template("404.html"), 404
-
-    @app.errorhandler(pymysql.err.IntegrityError)
-    def handle_integrity_error(err):
-        flash(friendly_db_error(err), "error")
-        return redirect(request.referrer or url_for("auth.index"))
-
-    @app.errorhandler(pymysql.MySQLError)
-    def handle_mysql_error(_err):
-        flash("Database error: unable to complete the operation. Check MySQL connection.", "error")
-        return render_template("500.html"), 500
-
-    return app
+@app.template_filter("format_money")
+def format_money(value):
+    """Format a Decimal or numeric value with two decimal places."""
+    if value is None:
+        return "0.00"
+    return f"{Decimal(str(value)):.2f}"
 
 
-app = create_app()
+@app.template_filter("format_datetime")
+def format_datetime(value):
+    """Format a datetime value as YYYY-MM-DD HH:MM."""
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d %H:%M")
+    return str(value)
+
+
+@app.errorhandler(404)
+def page_not_found(_error):
+    return render_template("error.html", code=404, message="The requested page was not found."), 404
+
+
+@app.errorhandler(500)
+def internal_server_error(_error):
+    return render_template("error.html", code=500, message="An unexpected error occurred. Please try again."), 500
+
 
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=5000, debug=False)

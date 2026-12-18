@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Record Match Result - PitchPulse{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-6">
+        <div class="card shadow-sm">
+            <div class="card-body p-4">
+                <h1 class="h4 page-title mb-2">Record Official Match Result</h1>
+                <p class="text-muted small mb-4">
+                    <strong>{{ match.home_club_name }}</strong> vs <strong>{{ match.away_club_name }}</strong><br>
+                    {{ match.match_date }} at {{ match.kickoff_time | format_time }} &middot; {{ match.venue }}
+                </p>
+
+                <form method="post" action="{{ url_for('club.record_result', match_id=match.match_id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+                    <div class="row g-3 mb-4">
+                        <div class="col-md-6">
+                            <label for="home_score" class="form-label fw-semibold">{{ match.home_club_name }} (Home)</label>
+                            <input
+                                id="home_score"
+                                name="home_score"
+                                type="number"
+                                min="0"
+                                max="255"
+                                step="1"
+                                class="form-control"
+                                required
+                            >
+                        </div>
+                        <div class="col-md-6">
+                            <label for="away_score" class="form-label fw-semibold">{{ match.away_club_name }} (Away)</label>
+                            <input
+                                id="away_score"
+                                name="away_score"
+                                type="number"
+                                min="0"
+                                max="255"
+                                step="1"
+                                class="form-control"
+                                required
+                            >
+                        </div>
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button type="submit" class="btn btn-pitch">Save Result</button>
+                        <a href="{{ url_for('club.club_matches') }}" class="btn btn-outline-secondary">Cancel</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

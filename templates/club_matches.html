@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}My Matches - PitchPulse{% endblock %}
+
+{% block content %}
+<h1 class="h3 page-title mb-4">My Matches</h1>
+
+<div class="card shadow-sm mb-4">
+    <div class="card-header bg-white fw-semibold">Upcoming Matches</div>
+    <div class="card-body p-0">
+        {% if upcoming_matches %}
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Date</th>
+                            <th>Kickoff</th>
+                            <th>Home Club</th>
+                            <th>Away Club</th>
+                            <th>Venue</th>
+                            <th class="text-end">Ticket Price</th>
+                            <th class="text-end">Capacity</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for m in upcoming_matches %}
+                            <tr>
+                                <td>{{ m.match_date }}</td>
+                                <td>{{ m.kickoff_time | format_time }}</td>
+                                <td><strong>{{ m.home_club_name }}</strong></td>
+                                <td>{{ m.away_club_name }}</td>
+                                <td>{{ m.venue }}</td>
+                                <td class="text-end">${{ m.ticket_price | format_money }}</td>
+                                <td class="text-end">{{ m.capacity }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="p-4 text-muted">No upcoming matches.</div>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card shadow-sm mb-4">
+    <div class="card-header bg-white fw-semibold">Awaiting Results (Kickoff Passed)</div>
+    <div class="card-body p-0">
+        {% if awaiting_matches %}
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Date</th>
+                            <th>Kickoff</th>
+                            <th>Home Club</th>
+                            <th>Away Club</th>
+                            <th>Venue</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for m in awaiting_matches %}
+                            <tr>
+                                <td>{{ m.match_date }}</td>
+                                <td>{{ m.kickoff_time | format_time }}</td>
+                                <td><strong>{{ m.home_club_name }}</strong></td>
+                                <td>{{ m.away_club_name }}</td>
+                                <td>{{ m.venue }}</td>
+                                <td>
+                                    {% if m.home_club_id == club_id %}
+                                        <a href="{{ url_for('club.record_result', match_id=m.match_id) }}" class="btn btn-pitch btn-sm">
+                                            Record Result
+                                        </a>
+                                    {% else %}
+                                        <span class="text-muted small">Waiting for home club</span>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="p-4 text-muted">No matches awaiting results.</div>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-header bg-white fw-semibold">Completed Matches</div>
+    <div class="card-body p-0">
+        {% if completed_matches %}
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Date</th>
+                            <th>Kickoff</th>
+                            <th>Home Club</th>
+                            <th class="text-center">Score</th>
+                            <th>Away Club</th>
+                            <th>Venue</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for m in completed_matches %}
+                            <tr>
+                                <td>{{ m.match_date }}</td>
+                                <td>{{ m.kickoff_time | format_time }}</td>
+                                <td><strong>{{ m.home_club_name }}</strong></td>
+                                <td class="text-center">
+                                    <span class="score-pill">{{ m.home_score }} - {{ m.away_score }}</span>
+                                </td>
+                                <td><strong>{{ m.away_club_name }}</strong></td>
+                                <td>{{ m.venue }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="p-4 text-muted">No completed matches yet.</div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

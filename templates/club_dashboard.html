@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Club Dashboard - PitchPulse{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h1 class="h3 page-title mb-0">{{ session.get('name') }} Dashboard</h1>
+    <a href="{{ url_for('club.create_match') }}" class="btn btn-pitch">+ Create Match Request</a>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-md-4">
+        <div class="card shadow-sm stat-card">
+            <div class="card-body">
+                <div class="text-muted small">Upcoming Confirmed Matches</div>
+                <div class="stat-value">{{ upcoming_count }}</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card shadow-sm stat-card">
+            <div class="card-body">
+                <div class="text-muted small">Pending Incoming Requests</div>
+                <div class="stat-value">{{ pending_count }}</div>
+                <a href="{{ url_for('club.match_requests') }}" class="small text-success text-decoration-none">View requests &rarr;</a>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card shadow-sm stat-card">
+            <div class="card-body">
+                <div class="text-muted small">Active Home Tickets Sold</div>
+                <div class="stat-value">{{ total_tickets_sold }}</div>
+                <a href="{{ url_for('club.ticket_sales') }}" class="small text-success text-decoration-none">View ticket sales &rarr;</a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-header bg-white fw-semibold">Upcoming Confirmed Matches</div>
+    <div class="card-body p-0">
+        {% if upcoming_matches %}
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Date</th>
+                            <th>Kickoff</th>
+                            <th>Home Club</th>
+                            <th>Away Club</th>
+                            <th>Venue</th>
+                            <th class="text-end">Ticket Price</th>
+                            <th class="text-end">Capacity</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for m in upcoming_matches %}
+                            <tr>
+                                <td>{{ m.match_date }}</td>
+                                <td>{{ m.kickoff_time | format_time }}</td>
+                                <td><strong>{{ m.home_club_name }}</strong></td>
+                                <td>{{ m.away_club_name }}</td>
+                                <td>{{ m.venue }}</td>
+                                <td class="text-end">${{ m.ticket_price | format_money }}</td>
+                                <td class="text-end">{{ m.capacity }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="p-4 text-muted">No upcoming confirmed matches scheduled yet.</div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

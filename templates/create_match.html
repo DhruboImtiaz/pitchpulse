@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}Create Match Request - PitchPulse{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-7">
+        <div class="card shadow-sm">
+            <div class="card-body p-4">
+                <h1 class="h4 page-title mb-1">Create Match Request</h1>
+                <p class="text-muted small mb-4">
+                    Home Club: <strong>{{ session.get('name') }}</strong>. The selected opponent will receive a Pending request.
+                </p>
+
+                <form method="post" action="{{ url_for('club.create_match') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+                    <div class="mb-3">
+                        <label for="away_club_id" class="form-label fw-semibold">Opponent Club (Away)</label>
+                        <select id="away_club_id" name="away_club_id" class="form-select" required>
+                            <option value="">-- Select Opponent Club --</option>
+                            {% for club in opponents %}
+                                <option value="{{ club.club_id }}" {% if form_data.away_club_id == club.club_id|string %}selected{% endif %}>
+                                    {{ club.name }} ({{ club.city }})
+                                </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label for="match_date" class="form-label fw-semibold">Match Date</label>
+                            <input
+                                id="match_date"
+                                name="match_date"
+                                type="date"
+                                class="form-control"
+                                value="{{ form_data.match_date }}"
+                                required
+                            >
+                        </div>
+                        <div class="col-md-6">
+                            <label for="kickoff_time" class="form-label fw-semibold">Kickoff Time</label>
+                            <input
+                                id="kickoff_time"
+                                name="kickoff_time"
+                                type="time"
+                                class="form-control"
+                                value="{{ form_data.kickoff_time }}"
+                                required
+                            >
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="venue" class="form-label fw-semibold">Venue / Stadium</label>
+                        <input
+                            id="venue"
+                            name="venue"
+                            type="text"
+                            maxlength="150"
+                            class="form-control"
+                            value="{{ form_data.venue }}"
+                            placeholder="e.g. Spotify Camp Nou"
+                            required
+                        >
+                    </div>
+
+                    <div class="row g-3 mb-4">
+                        <div class="col-md-6">
+                            <label for="ticket_price" class="form-label fw-semibold">Ticket Price ($)</label>
+                            <input
+                                id="ticket_price"
+                                name="ticket_price"
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                max="99999999.99"
+                                class="form-control"
+                                value="{{ form_data.ticket_price }}"
+                                placeholder="e.g. 75.00"
+                                required
+                            >
+                        </div>
+                        <div class="col-md-6">
+                            <label for="capacity" class="form-label fw-semibold">Stadium Capacity</label>
+                            <input
+                                id="capacity"
+                                name="capacity"
+                                type="number"
+                                min="1"
+                                max="4294967295"
+                                step="1"
+                                class="form-control"
+                                value="{{ form_data.capacity }}"
+                                placeholder="e.g. 500"
+                                required
+                            >
+                        </div>
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button type="submit" class="btn btn-pitch">Send Match Request</button>
+                        <a href="{{ url_for('club.match_requests') }}" class="btn btn-outline-secondary">Cancel</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

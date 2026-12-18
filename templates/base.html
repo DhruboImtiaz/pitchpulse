@@ -1,58 +1,93 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}PitchPulse{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}PitchPulse{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 <body>
-  <header>
-    <div class="nav-wrap">
-      <a class="brand" href="{{ url_for('auth.index') }}">PitchPulse</a>
-      <nav>
-        {% if session.get('role') == 'club' %}
-          <a href="{{ url_for('contracts.list_players') }}">Players</a>
-          <a href="{{ url_for('contracts.list_contracts') }}">Contracts</a>
-          <a href="{{ url_for('contracts.expiring_contracts') }}">Expiring</a>
-          <a href="{{ url_for('contracts.outstanding_payments') }}">Outstanding</a>
-          <a href="{{ url_for('matches.my_matches') }}">My Matches</a>
-          <a href="{{ url_for('matches.create_match') }}">New Friendly</a>
-          <a href="{{ url_for('matches.incoming_requests') }}">Requests</a>
-          <a href="{{ url_for('tickets.ticket_summary') }}">Ticket Summary</a>
-          <a href="{{ url_for('matches.fixtures') }}">Fixtures</a>
-          <a href="{{ url_for('matches.results') }}">Results</a>
-          <span class="nav-user">Club: {{ session.get('user_name') }}</span>
-          <form class="inline-form" method="post" action="{{ url_for('auth.logout') }}">
-            <button type="submit" class="btn btn-sm btn-secondary">Logout</button>
-          </form>
-        {% elif session.get('role') == 'fan' %}
-          <a href="{{ url_for('matches.fixtures') }}">Fixtures</a>
-          <a href="{{ url_for('matches.results') }}">Results</a>
-          <a href="{{ url_for('tickets.my_bookings') }}">My Bookings</a>
-          <span class="nav-user">Fan: {{ session.get('user_name') }}</span>
-          <form class="inline-form" method="post" action="{{ url_for('auth.logout') }}">
-            <button type="submit" class="btn btn-sm btn-secondary">Logout</button>
-          </form>
-        {% else %}
-          <a href="{{ url_for('auth.login') }}">Login</a>
-          <a href="{{ url_for('auth.register_fan') }}">Register Fan</a>
-          <a href="{{ url_for('auth.register_club') }}">Register Club</a>
-        {% endif %}
-      </nav>
-    </div>
-  </header>
+    <nav class="navbar navbar-expand-lg navbar-dark navbar-pitchpulse mb-4">
+        <div class="container">
+            <a class="navbar-brand" href="{{ url_for('auth.index') }}">PitchPulse</a>
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav">
+                <span class="navbar-toggler-icon"></span>
+            </button>
 
-  <main class="container">
-    {% with messages = get_flashed_messages(with_categories=true) %}
-      {% if messages %}
-        {% for category, message in messages %}
-          <div class="flash flash-{{ category }}">{{ message }}</div>
-        {% endfor %}
-      {% endif %}
-    {% endwith %}
+            <div class="collapse navbar-collapse" id="mainNav">
+                {% if session.get('role') == 'club' %}
+                    <ul class="navbar-nav me-auto mb-2 mb-lg-0">
+                        <li class="nav-item">
+                            <a class="nav-link" href="{{ url_for('club.club_dashboard') }}">Dashboard</a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link" href="{{ url_for('club.create_match') }}">Create Match</a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link" href="{{ url_for('club.match_requests') }}">Match Requests</a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link" href="{{ url_for('club.club_matches') }}">My Matches</a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link" href="{{ url_for('club.ticket_sales') }}">Ticket Sales</a>
+                        </li>
+                    </ul>
+                    <div class="d-flex align-items-center gap-3">
+                        <span class="text-white-50 small">Club: <strong class="text-white">{{ session.get('name') }}</strong></span>
+                        <form method="post" action="{{ url_for('auth.logout') }}" class="m-0">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                            <button type="submit" class="btn btn-outline-light btn-sm">Logout</button>
+                        </form>
+                    </div>
 
-    {% block content %}{% endblock %}
-  </main>
+                {% elif session.get('role') == 'fan' %}
+                    <ul class="navbar-nav me-auto mb-2 mb-lg-0">
+                        <li class="nav-item">
+                            <a class="nav-link" href="{{ url_for('fan.fan_dashboard') }}">Dashboard</a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link" href="{{ url_for('fan.explore_clubs') }}">Explore Clubs</a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link" href="{{ url_for('fan.followed_clubs') }}">Following</a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link" href="{{ url_for('fan.fan_matches') }}">Matches</a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link" href="{{ url_for('fan.my_bookings') }}">My Bookings</a>
+                        </li>
+                    </ul>
+                    <div class="d-flex align-items-center gap-3">
+                        <span class="text-white-50 small">Fan: <strong class="text-white">{{ session.get('name') }}</strong></span>
+                        <form method="post" action="{{ url_for('auth.logout') }}" class="m-0">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                            <button type="submit" class="btn btn-outline-light btn-sm">Logout</button>
+                        </form>
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+    </nav>
+
+    <main class="container pb-5">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                {% for category, message in messages %}
+                    <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
+                        {{ message }}
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                    </div>
+                {% endfor %}
+            {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+    </main>
+
+    <script src="{{ url_for('static', filename='js/bootstrap.bundle.min.js') }}"></script>
+    {% block scripts %}{% endblock %}
 </body>
 </html>
