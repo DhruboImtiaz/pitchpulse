@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Create Friendly - PitchPulse{% endblock %}
+
+{% block content %}
+<div class="card" style="max-width: 520px;">
+  <h1>Create Friendly Match Request</h1>
+  <p class="muted">Home Club: <strong>{{ home_club.name }}</strong> ({{ home_club.city }})</p>
+  <form method="post" action="{{ url_for('matches.create_match') }}">
+    <div class="field">
+      <label for="away_club_id">Away Opponent</label>
+      <select id="away_club_id" name="away_club_id" required>
+        <option value="">-- Select opponent --</option>
+        {% for c in opponents %}
+          <option value="{{ c.club_id }}" {% if form_data.away_club_id == c.club_id|string %}selected{% endif %}>
+            {{ c.name }} ({{ c.city }})
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="match_date">Match Date (must be in the future)</label>
+      <input id="match_date" name="match_date" type="date" value="{{ form_data.match_date }}" required>
+    </div>
+    <div class="field">
+      <label for="kickoff_time">Kickoff Time</label>
+      <input id="kickoff_time" name="kickoff_time" type="time" value="{{ form_data.kickoff_time }}" required>
+    </div>
+    <div class="field">
+      <label for="venue">Venue</label>
+      <input id="venue" name="venue" type="text" maxlength="120" value="{{ form_data.venue }}" required>
+    </div>
+    <div class="actions">
+      <button type="submit" class="btn">Send Request</button>
+      <a class="btn btn-secondary" href="{{ url_for('matches.my_matches') }}">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

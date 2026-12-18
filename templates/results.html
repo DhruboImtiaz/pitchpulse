@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Match Results - PitchPulse{% endblock %}
+
+{% block content %}
+<h1>Match Results</h1>
+
+<table>
+  <thead>
+    <tr>
+      <th>Date</th>
+      <th>Kickoff</th>
+      <th>Home</th>
+      <th style="text-align: center;">Score</th>
+      <th>Away</th>
+      <th>Venue</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for r in results_list %}
+      <tr>
+        <td>{{ r.match_date | fmt_date }}</td>
+        <td>{{ r.kickoff_time | fmt_time }}</td>
+        <td><strong>{{ r.home_club_name }}</strong></td>
+        <td style="text-align: center;"><strong>{{ r.home_score }} &ndash; {{ r.away_score }}</strong></td>
+        <td><strong>{{ r.away_club_name }}</strong></td>
+        <td>{{ r.venue }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">No match results recorded yet.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

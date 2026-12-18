@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Upcoming Fixtures - PitchPulse{% endblock %}
+
+{% block content %}
+<h1>Upcoming Fixtures</h1>
+
+<div class="card">
+  <form method="get" action="{{ url_for('matches.fixtures') }}" class="form-row">
+    <div class="field">
+      <label for="q">Search by club name</label>
+      <input id="q" name="q" type="text" value="{{ q }}" placeholder="e.g. Dhaka">
+    </div>
+    <div class="field">
+      <button type="submit" class="btn">Search</button>
+      {% if q %}
+        <a class="btn btn-secondary" href="{{ url_for('matches.fixtures') }}">Clear</a>
+      {% endif %}
+    </div>
+  </form>
+</div>
+
+<table>
+  <thead>
+    <tr>
+      <th>Date</th>
+      <th>Kickoff</th>
+      <th>Fixture</th>
+      <th>Venue</th>
+      <th class="num">Ticket Price</th>
+      <th class="num">Seats Left</th>
+      {% if session.get('role') == 'fan' %}
+        <th>Book Tickets</th>
+      {% endif %}
+    </tr>
+  </thead>
+  <tbody>
+    {% for f in fixtures_list %}
+      <tr>
+        <td>{{ f.match_date | fmt_date }}</td>
+        <td>{{ f.kickoff_time | fmt_time }}</td>
+        <td><strong>{{ f.home_club_name }}</strong> vs <strong>{{ f.away_club_name }}</strong></td>
+        <td>{{ f.venue }}</td>
+        <td class="num">{{ f.ticket_price | money }}</td>
+        <td class="num">
+          {% if f.capacity > 0 %}
+            {{ f.seats_remaining }} / {{ f.capacity }}
+          {% else %}
+            <span class="muted">Not on sale</span>
+          {% endif %}
+        </td>
+        {% if session.get('role') == 'fan' %}
+          <td>
+            {% if f.match_id in fan_booked_match_ids %}
+              <span class="badge badge-confirmed">Already Booked</span>
+            {% elif f.capacity == 0 %}
+              <span class="muted">Unavailable</span>
+            {% elif f.seats_remaining == 0 %}
+              <span class="badge badge-ended">Sold Out</span>
+            {% else %}
+              <form class="inline-form" method="post" action="{{ url_for('tickets.book_ticket', match_id=f.match_id) }}" style="display: inline-flex; gap: 0.4rem; align-items: center;">
+                <input
+                  type="number"
+                  name="quantity"
+                  min="1"
+                  max="6"
+                  value="1"
+                  required
+                  style="width: 68px; padding: 0.25rem 0.4rem;"
+                  aria-label="Ticket quantity"
+                >
+                <button type="submit" class="btn btn-sm">Book</button>
+              </form>
+            {% endif %}
+          </td>
+        {% endif %}
+      </tr>
+    {% else %}
+      <tr>
+        <td colspan="{% if session.get('role') == 'fan' %}7{% else %}6{% endif %}" class="muted">
+          No upcoming accepted fixtures found.
+        </td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

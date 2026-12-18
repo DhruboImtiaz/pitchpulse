@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Ticket Summary - PitchPulse{% endblock %}
+
+{% block content %}
+<h1>Home Match Ticket Summary</h1>
+
+<table>
+  <thead>
+    <tr>
+      <th>Match #</th>
+      <th>Date</th>
+      <th>Kickoff</th>
+      <th>Opponent</th>
+      <th>Venue</th>
+      <th class="num">Current Price</th>
+      <th class="num">Sold</th>
+      <th class="num">Capacity</th>
+      <th class="num">Remaining</th>
+      <th class="num">Revenue</th>
+      <th>Action</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for r in rows %}
+      <tr>
+        <td>#{{ r.match_id }}</td>
+        <td>{{ r.match_date | fmt_date }}</td>
+        <td>{{ r.kickoff_time | fmt_time }}</td>
+        <td>{{ r.away_club_name }}</td>
+        <td>{{ r.venue }}</td>
+        <td class="num">{{ r.ticket_price | money }}</td>
+        <td class="num">{{ r.seats_sold }}</td>
+        <td class="num">{{ r.capacity }}</td>
+        <td class="num">{{ r.seats_remaining }}</td>
+        <td class="num"><strong>{{ r.revenue | money }}</strong></td>
+        <td>
+          {% if r.is_future %}
+            <a class="btn btn-sm" href="{{ url_for('tickets.manage_tickets', match_id=r.match_id) }}">Configure</a>
+          {% else %}
+            <span class="muted">Closed</span>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="11" class="muted">No accepted home matches yet.</td></tr>
+    {% endfor %}
+  </tbody>
+  {% if rows %}
+    <tfoot>
+      <tr>
+        <th colspan="6" class="num">Totals</th>
+        <th class="num">{{ total_sold }}</th>
+        <th class="num">{{ total_capacity }}</th>
+        <th class="num">{{ total_capacity - total_sold }}</th>
+        <th class="num">{{ total_revenue | money }}</th>
+        <th></th>
+      </tr>
+    </tfoot>
+  {% endif %}
+</table>
+{% endblock %}

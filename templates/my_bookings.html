@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}My Bookings - PitchPulse{% endblock %}
+
+{% block content %}
+<h1>My Ticket Bookings</h1>
+
+<table>
+  <thead>
+    <tr>
+      <th>Booking #</th>
+      <th>Fixture</th>
+      <th>Match Date</th>
+      <th>Kickoff</th>
+      <th>Venue</th>
+      <th class="num">Qty</th>
+      <th class="num">Unit Price</th>
+      <th class="num">Total</th>
+      <th>Status</th>
+      <th>Booked At</th>
+      <th>Action</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for b in bookings %}
+      <tr>
+        <td>#{{ b.booking_id }}</td>
+        <td><strong>{{ b.home_club_name }}</strong> vs <strong>{{ b.away_club_name }}</strong></td>
+        <td>{{ b.match_date | fmt_date }}</td>
+        <td>{{ b.kickoff_time | fmt_time }}</td>
+        <td>{{ b.venue }}</td>
+        <td class="num">{{ b.quantity }}</td>
+        <td class="num">{{ b.unit_price | money }}</td>
+        <td class="num"><strong>{{ b.total_price | money }}</strong></td>
+        <td>
+          <span class="badge badge-{{ b.status | lower }}">{{ b.status }}</span>
+          {% if b.cancelled_at %}
+            <div class="muted" style="font-size: 0.78rem;">{{ b.cancelled_at | fmt_datetime }}</div>
+          {% endif %}
+        </td>
+        <td>{{ b.booked_at | fmt_datetime }}</td>
+        <td>
+          {% if b.status == 'CONFIRMED' and b.is_future %}
+            <form class="inline-form" method="post" action="{{ url_for('tickets.cancel_booking', booking_id=b.booking_id) }}">
+              <button type="submit" class="btn btn-sm btn-danger">Cancel</button>
+            </form>
+          {% else %}
+            <span class="muted">&mdash;</span>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr>
+        <td colspan="11" class="muted">
+          You have no bookings yet. <a href="{{ url_for('matches.fixtures') }}">Browse upcoming fixtures</a>.
+        </td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Salary Payments - PitchPulse{% endblock %}
+
+{% block content %}
+<h1>Salary Payments &mdash; {{ contract.player_name }}</h1>
+<p class="muted">
+  Contract #{{ contract.contract_id }} &middot;
+  {{ contract.start_date | fmt_date }} to {{ contract.end_date | fmt_date }} &middot;
+  Monthly Salary: <strong>{{ contract.monthly_salary | money }}</strong> &middot;
+  Status: <span class="badge badge-{{ contract.status | lower }}">{{ contract.status }}</span>
+</p>
+
+<div class="card">
+  <h2>Record Payment</h2>
+  <form method="post" action="{{ url_for('contracts.contract_payments', contract_id=contract.contract_id) }}">
+    <div class="form-row">
+      <div class="field">
+        <label for="salary_month">Salary Month ({{ min_month.strftime('%Y-%m') }} to {{ max_month.strftime('%Y-%m') }})</label>
+        <input id="salary_month" name="salary_month" type="month" value="{{ form_data.salary_month }}" required>
+      </div>
+      <div class="field">
+        <label for="amount">Amount</label>
+        <input id="amount" name="amount" type="number" step="0.01" min="0.01" value="{{ form_data.amount }}" required>
+      </div>
+      <div class="field">
+        <label for="paid_on">Paid On</label>
+        <input id="paid_on" name="paid_on" type="date" value="{{ form_data.paid_on }}" required>
+      </div>
+      <div class="field">
+        <button type="submit" class="btn">Record Payment</button>
+      </div>
+    </div>
+  </form>
+</div>
+
+<table>
+  <thead>
+    <tr>
+      <th>Salary Month</th>
+      <th class="num">Amount</th>
+      <th>Paid On</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for p in payments %}
+      <tr>
+        <td>{{ p.salary_month | fmt_date }}</td>
+        <td class="num">{{ p.amount | money }}</td>
+        <td>{{ p.paid_on | fmt_date }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="3" class="muted">No salary payments recorded for this contract yet.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<a class="btn btn-secondary" href="{{ url_for('contracts.list_contracts') }}">&larr; Back to Contracts</a>
+{% endblock %}

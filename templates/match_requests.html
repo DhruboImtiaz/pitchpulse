@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Incoming Match Requests - PitchPulse{% endblock %}
+
+{% block content %}
+<h1>Incoming Friendly Match Requests</h1>
+
+<table>
+  <thead>
+    <tr>
+      <th>Match #</th>
+      <th>Home Club</th>
+      <th>Match Date</th>
+      <th>Kickoff</th>
+      <th>Venue</th>
+      <th>Requested At</th>
+      <th>Decision</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for r in requests_list %}
+      <tr>
+        <td>#{{ r.match_id }}</td>
+        <td>{{ r.home_club_name }} ({{ r.home_club_city }})</td>
+        <td>{{ r.match_date | fmt_date }}</td>
+        <td>{{ r.kickoff_time | fmt_time }}</td>
+        <td>{{ r.venue }}</td>
+        <td>{{ r.created_at | fmt_datetime }}</td>
+        <td>
+          <div class="actions">
+            <form class="inline-form" method="post" action="{{ url_for('matches.respond_match_request', match_id=r.match_id) }}">
+              <input type="hidden" name="action" value="accept">
+              <button type="submit" class="btn btn-sm">Accept</button>
+            </form>
+            <form class="inline-form" method="post" action="{{ url_for('matches.respond_match_request', match_id=r.match_id) }}">
+              <input type="hidden" name="action" value="reject">
+              <button type="submit" class="btn btn-sm btn-danger">Reject</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="muted">No pending match requests.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

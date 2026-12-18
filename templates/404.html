@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}404 Not Found - PitchPulse{% endblock %}
+
+{% block content %}
+<div class="card">
+  <h1>404 &mdash; Page Not Found</h1>
+  <p>The requested page or record could not be found.</p>
+  <a class="btn" href="{{ url_for('auth.index') }}">Return Home</a>
+</div>
+{% endblock %}

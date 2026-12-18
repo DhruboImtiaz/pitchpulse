@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}PitchPulse{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header>
+    <div class="nav-wrap">
+      <a class="brand" href="{{ url_for('auth.index') }}">PitchPulse</a>
+      <nav>
+        {% if session.get('role') == 'club' %}
+          <a href="{{ url_for('contracts.list_players') }}">Players</a>
+          <a href="{{ url_for('contracts.list_contracts') }}">Contracts</a>
+          <a href="{{ url_for('contracts.expiring_contracts') }}">Expiring</a>
+          <a href="{{ url_for('contracts.outstanding_payments') }}">Outstanding</a>
+          <a href="{{ url_for('matches.my_matches') }}">My Matches</a>
+          <a href="{{ url_for('matches.create_match') }}">New Friendly</a>
+          <a href="{{ url_for('matches.incoming_requests') }}">Requests</a>
+          <a href="{{ url_for('tickets.ticket_summary') }}">Ticket Summary</a>
+          <a href="{{ url_for('matches.fixtures') }}">Fixtures</a>
+          <a href="{{ url_for('matches.results') }}">Results</a>
+          <span class="nav-user">Club: {{ session.get('user_name') }}</span>
+          <form class="inline-form" method="post" action="{{ url_for('auth.logout') }}">
+            <button type="submit" class="btn btn-sm btn-secondary">Logout</button>
+          </form>
+        {% elif session.get('role') == 'fan' %}
+          <a href="{{ url_for('matches.fixtures') }}">Fixtures</a>
+          <a href="{{ url_for('matches.results') }}">Results</a>
+          <a href="{{ url_for('tickets.my_bookings') }}">My Bookings</a>
+          <span class="nav-user">Fan: {{ session.get('user_name') }}</span>
+          <form class="inline-form" method="post" action="{{ url_for('auth.logout') }}">
+            <button type="submit" class="btn btn-sm btn-secondary">Logout</button>
+          </form>
+        {% else %}
+          <a href="{{ url_for('auth.login') }}">Login</a>
+          <a href="{{ url_for('auth.register_fan') }}">Register Fan</a>
+          <a href="{{ url_for('auth.register_club') }}">Register Club</a>
+        {% endif %}
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        {% for category, message in messages %}
+          <div class="flash flash-{{ category }}">{{ message }}</div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>
