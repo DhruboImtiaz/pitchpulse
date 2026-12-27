@@ -25,25 +25,25 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for req in incoming_requests %}
+                        {% for match_request in incoming_requests %}
                             <tr>
-                                <td><strong>{{ req.home_club_name }}</strong></td>
-                                <td>{{ req.match_date }}</td>
-                                <td>{{ req.kickoff_time | format_time }}</td>
-                                <td>{{ req.venue }}</td>
-                                <td class="text-end">${{ req.ticket_price | format_money }}</td>
-                                <td class="text-end">{{ req.capacity }}</td>
+                                <td><strong>{{ match_request.home_club_name }}</strong></td>
+                                <td>{{ match_request.match_date }}</td>
+                                <td>{{ match_request.kickoff_time | format_time }}</td>
+                                <td>{{ match_request.venue }}</td>
+                                <td class="text-end">${{ match_request.ticket_price | format_money }}</td>
+                                <td class="text-end">{{ match_request.capacity }}</td>
                                 <td>
                                     <div class="d-flex gap-2">
-                                        {% if not req.is_expired %}
-                                            <form method="post" action="{{ url_for('club.accept_match_request', match_id=req.match_id) }}" class="m-0">
+                                        {% if not match_request.is_expired %}
+                                            <form method="post" action="{{ url_for('club.accept_match_request', match_id=match_request.match_id) }}" class="m-0">
                                                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                                                 <button type="submit" class="btn btn-success btn-sm">Accept</button>
                                             </form>
                                         {% else %}
                                             <span class="badge text-bg-secondary align-self-center">Expired</span>
                                         {% endif %}
-                                        <form method="post" action="{{ url_for('club.reject_match_request', match_id=req.match_id) }}" class="m-0">
+                                        <form method="post" action="{{ url_for('club.reject_match_request', match_id=match_request.match_id) }}" class="m-0">
                                             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                                             <button type="submit" class="btn btn-danger btn-sm">Reject</button>
                                         </form>
@@ -76,16 +76,16 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for req in outgoing_requests %}
+                        {% for match_request in outgoing_requests %}
                             <tr>
-                                <td><strong>{{ req.away_club_name }}</strong></td>
-                                <td>{{ req.match_date }}</td>
-                                <td>{{ req.kickoff_time | format_time }}</td>
-                                <td>{{ req.venue }}</td>
+                                <td><strong>{{ match_request.away_club_name }}</strong></td>
+                                <td>{{ match_request.match_date }}</td>
+                                <td>{{ match_request.kickoff_time | format_time }}</td>
+                                <td>{{ match_request.venue }}</td>
                                 <td>
-                                    {% if req.request_status == 'Accepted' %}
+                                    {% if match_request.request_status == 'Accepted' %}
                                         <span class="badge text-bg-success">Accepted</span>
-                                    {% elif req.request_status == 'Rejected' %}
+                                    {% elif match_request.request_status == 'Rejected' %}
                                         <span class="badge text-bg-danger">Rejected</span>
                                     {% else %}
                                         <span class="badge text-bg-warning">Pending</span>

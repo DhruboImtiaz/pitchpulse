@@ -24,19 +24,19 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for m in upcoming_matches %}
+                        {% for match in upcoming_matches %}
                             <tr>
-                                <td><strong>{{ m.home_club_name }}</strong></td>
-                                <td><strong>{{ m.away_club_name }}</strong></td>
-                                <td>{{ m.match_date }}</td>
-                                <td>{{ m.kickoff_time | format_time }}</td>
-                                <td>{{ m.venue }}</td>
-                                <td class="text-end">${{ m.ticket_price | format_money }}</td>
-                                <td class="text-end">{{ m.capacity }}</td>
-                                <td class="text-end">{{ m.remaining_tickets }}</td>
+                                <td><strong>{{ match.home_club_name }}</strong></td>
+                                <td><strong>{{ match.away_club_name }}</strong></td>
+                                <td>{{ match.match_date }}</td>
+                                <td>{{ match.kickoff_time | format_time }}</td>
+                                <td>{{ match.venue }}</td>
+                                <td class="text-end">${{ match.ticket_price | format_money }}</td>
+                                <td class="text-end">{{ match.capacity }}</td>
+                                <td class="text-end">{{ match.remaining_tickets }}</td>
                                 <td>
-                                    {% if m.remaining_tickets > 0 %}
-                                        <a href="{{ url_for('fan.book_ticket', match_id=m.match_id) }}" class="btn btn-success btn-sm">
+                                    {% if match.remaining_tickets > 0 %}
+                                        <a href="{{ url_for('fan.book_ticket', match_id=match.match_id) }}" class="btn btn-success btn-sm">
                                             Book Tickets
                                         </a>
                                     {% else %}
@@ -71,16 +71,16 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for m in completed_matches %}
+                        {% for match in completed_matches %}
                             <tr>
-                                <td>{{ m.match_date }}</td>
-                                <td>{{ m.kickoff_time | format_time }}</td>
-                                <td><strong>{{ m.home_club_name }}</strong></td>
+                                <td>{{ match.match_date }}</td>
+                                <td>{{ match.kickoff_time | format_time }}</td>
+                                <td><strong>{{ match.home_club_name }}</strong></td>
                                 <td class="text-center">
-                                    <span class="score-pill">{{ m.home_score }} - {{ m.away_score }}</span>
+                                    <span class="score-pill">{{ match.home_score }} - {{ match.away_score }}</span>
                                 </td>
-                                <td><strong>{{ m.away_club_name }}</strong></td>
-                                <td>{{ m.venue }}</td>
+                                <td><strong>{{ match.away_club_name }}</strong></td>
+                                <td>{{ match.venue }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>

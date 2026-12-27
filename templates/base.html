@@ -40,14 +40,6 @@
                             <a class="nav-link" href="{{ url_for('club.ticket_sales') }}">Ticket Sales</a>
                         </li>
                     </ul>
-                    <div class="d-flex align-items-center gap-3">
-                        <span class="text-white-50 small">Club: <strong class="text-white">{{ session.get('name') }}</strong></span>
-                        <form method="post" action="{{ url_for('auth.logout') }}" class="m-0">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                            <button type="submit" class="btn btn-outline-light btn-sm">Logout</button>
-                        </form>
-                    </div>
-
                 {% elif session.get('role') == 'fan' %}
                     <ul class="navbar-nav me-auto mb-2 mb-lg-0">
                         <li class="nav-item">
@@ -66,8 +58,11 @@
                             <a class="nav-link" href="{{ url_for('fan.my_bookings') }}">My Bookings</a>
                         </li>
                     </ul>
+                {% endif %}
+
+                {% if session.get('role') in ('fan', 'club') %}
                     <div class="d-flex align-items-center gap-3">
-                        <span class="text-white-50 small">Fan: <strong class="text-white">{{ session.get('name') }}</strong></span>
+                        <span class="text-white-50 small">{{ session.role | title }}: <strong class="text-white">{{ session.get('name') }}</strong></span>
                         <form method="post" action="{{ url_for('auth.logout') }}" class="m-0">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                             <button type="submit" class="btn btn-outline-light btn-sm">Logout</button>

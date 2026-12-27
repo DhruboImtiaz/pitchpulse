@@ -47,17 +47,17 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for r in report_rows %}
+                        {% for row in report_rows %}
                             <tr>
-                                <td><strong>{{ r.player_name }}</strong></td>
-                                <td>{{ r.position }}</td>
-                                <td class="text-end">{{ r.eligible_sessions }}</td>
-                                <td class="text-end">{{ r.marked_sessions }}</td>
-                                <td class="text-end text-success fw-semibold">{{ r.present_count }}</td>
-                                <td class="text-end text-warning fw-semibold">{{ r.late_count }}</td>
-                                <td class="text-end text-danger fw-semibold">{{ r.absent_count }}</td>
-                                <td class="text-end text-muted">{{ r.unmarked_count }}</td>
-                                <td class="text-end fw-bold">{{ r.percentage_display }}</td>
+                                <td><strong>{{ row.player_name }}</strong></td>
+                                <td>{{ row.position }}</td>
+                                <td class="text-end">{{ row.eligible_sessions }}</td>
+                                <td class="text-end">{{ row.marked_sessions }}</td>
+                                <td class="text-end text-success fw-semibold">{{ row.present_count }}</td>
+                                <td class="text-end text-warning fw-semibold">{{ row.late_count }}</td>
+                                <td class="text-end text-danger fw-semibold">{{ row.absent_count }}</td>
+                                <td class="text-end text-muted">{{ row.unmarked_count }}</td>
+                                <td class="text-end fw-bold">{{ row.percentage_display }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>

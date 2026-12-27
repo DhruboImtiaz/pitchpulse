@@ -21,7 +21,7 @@ def is_valid_csrf():
     """Return True if the submitted form CSRF token matches the session token."""
     submitted_token = request.form.get("csrf_token", "")
     session_token = session.get("csrf_token", "")
-    if not submitted_token or not session_token:
+    if not submitted_token or not submitted_token.isascii() or not session_token:
         return False
     return secrets.compare_digest(submitted_token, session_token)
 
@@ -56,10 +56,8 @@ def index():
 def login():
     """Authenticate a Club or Fan against the corresponding database table."""
     if request.method == "GET":
-        if session.get("role") == "club":
-            return redirect(url_for("club.club_dashboard"))
-        if session.get("role") == "fan":
-            return redirect(url_for("fan.fan_dashboard"))
+        if session.get("role") in ("club", "fan"):
+            return redirect(url_for("auth.index"))
         return render_template("login.html", selected_role="club", email="")
 
     if not is_valid_csrf():

@@ -47,10 +47,12 @@ def _read_test_schema_statements():
     with open(schema_path, "r", encoding="utf-8") as schema_file:
         raw_sql = schema_file.read()
 
+    # schema.sql always names pitchpulse, even when the local config uses another name.
+    # Never execute the original database selection from the application schema.
     retargeted = raw_sql.replace(
-        f"CREATE DATABASE IF NOT EXISTS {config.DB_NAME}",
+        "CREATE DATABASE IF NOT EXISTS pitchpulse",
         f"CREATE DATABASE IF NOT EXISTS {EXPECTED_TEST_DB}",
-    ).replace(f"USE {config.DB_NAME};", f"USE {EXPECTED_TEST_DB};")
+    ).replace("USE pitchpulse;", f"USE {EXPECTED_TEST_DB};")
 
     non_comment_lines = [
         line for line in retargeted.splitlines() if not line.strip().startswith("--")
@@ -83,6 +85,8 @@ def apply_schema_to_test_db(limit_tables=None):
     try:
         count = 0
         for stmt in statements:
+            if stmt.upper().startswith("CREATE TABLE"):
+                _verify_active_connection_db(cursor)
             cursor.execute(stmt)
             if stmt.upper().startswith("CREATE TABLE"):
                 count += 1
@@ -157,6 +161,63 @@ def login_as(client, role, email, password="password123"):
         },
         follow_redirects=False,
     )
+
+
+def check_match_flow(barcelona, madrid, check):
+    """Exercise features 4, 7 and 8 together on the isolated sample data."""
+    fan = app.test_client()
+    login_as(fan, "fan", "fan3@example.com")
+    link = "/fan/matches/4/book"
+
+    def post(client, path, **fields):
+        fields["csrf_token"] = get_csrf(client)
+        return client.post(path, data=fields, follow_redirects=True)
+
+    def feed():
+        return fan.get("/fan/dashboard").get_data(as_text=True)
+
+    # Feature 4. Match 9 belongs to Manchester City and Arsenal.
+    arsenal = app.test_client()
+    login_as(arsenal, "club", "arsenal@example.com")
+    denied = post(madrid, "/club/requests/9/reject")
+    check("Only the away club can reject a request", denied.status_code == 403)
+    post(arsenal, "/club/requests/9/reject")
+    post(arsenal, "/club/requests/9/accept")
+    match = db.fetch_one("SELECT request_status FROM `MATCH` WHERE match_id = 9")
+    check("A rejected request stays rejected", match["request_status"] == "Rejected")
+
+    # Feature 7. The fan starts with no follows. Fixture 4 is visible on Matches.
+    all_matches = fan.get("/fan/matches").get_data(as_text=True)
+    check("All fixtures and personal feed differ", link in all_matches and link not in feed())
+    post(fan, "/fan/clubs/1/follow")
+    post(fan, "/fan/clubs/1/follow")
+    post(fan, "/fan/clubs/2/follow")
+    follows = db.fetch_one("SELECT COUNT(*) AS total FROM FOLLOWS WHERE fan_id = 3")
+    check("Repeated follow creates no extra row", follows["total"] == 2)
+    page = feed()
+    check("Both teams followed, one match and five seats sold", page.count(link) == 1 and "45 / 50" in page)
+    post(fan, "/fan/clubs/1/unfollow")
+    check("Following just the away club keeps the fixture", link in feed())
+    post(fan, "/fan/clubs/2/unfollow")
+    check("Unfollowing both removes the fixture from the feed", link not in feed())
+
+    # Feature 8. Following is optional. Price and availability come from MySQL.
+    post(fan, link, quantity="2", unit_price="0.01")
+    booking = db.fetch_one(
+        "SELECT booking_id, unit_price FROM TICKET_BOOKING WHERE fan_id = 3 AND match_id = 4"
+    )
+    check("Ticket price comes from the match", booking and booking["unit_price"] == Decimal("120.00"))
+    if not booking:
+        return
+    sales = barcelona.get("/club/ticket-sales").get_data(as_text=True)
+    check("Seven active seats at $120", "$840.00" in sales)
+    post(fan, link, quantity="44")
+    preview = fan.get(link).get_data(as_text=True)
+    check("A request for 44 of 43 seats fails", "43 / 50" in preview)
+    post(fan, f"/fan/bookings/{booking['booking_id']}/cancel")
+    preview = fan.get(link).get_data(as_text=True)
+    sales = barcelona.get("/club/ticket-sales").get_data(as_text=True)
+    check("Cancellation restores seats and revenue", "45 / 50" in preview and "$600.00" in sales)
 
 
 def run_all_tests():
@@ -313,9 +374,23 @@ def run_all_tests():
 
     r = fan_client.post("/fan/matches/7/book", data={"csrf_token": get_csrf(fan_client), "quantity": "2"}, follow_redirects=True)
     check("M1-Ticket: book 2 tickets successfully", "Booking confirmed" in r.get_data(as_text=True))
-    latest_b = db.fetch_one("SELECT booking_id FROM TICKET_BOOKING WHERE fan_id = 1 AND match_id = 7 AND status = 'Booked' ORDER BY booking_id DESC LIMIT 1")
-    fan_client.post(f"/fan/bookings/{latest_b['booking_id']}/cancel", data={"csrf_token": get_csrf(fan_client)}, follow_redirects=True)
-    check("M1-Ticket: cancel booking updates status & cancelled_at", db.fetch_one("SELECT status, cancelled_at FROM TICKET_BOOKING WHERE booking_id = %s", (latest_b["booking_id"],))["status"] == "Cancelled")
+    latest_booking = db.fetch_one("""
+        SELECT booking_id FROM TICKET_BOOKING
+        WHERE fan_id = 1 AND match_id = 7 AND status = 'Booked'
+        ORDER BY booking_id DESC LIMIT 1
+    """)
+    booking_id = latest_booking["booking_id"]
+    fan_client.post(f"/fan/bookings/{booking_id}/cancel", data={"csrf_token": get_csrf(fan_client)})
+    cancelled = db.fetch_one(
+        "SELECT status, cancelled_at FROM TICKET_BOOKING WHERE booking_id = %s", (booking_id,)
+    )
+    check(
+        "M1-Ticket: cancel booking updates status & cancelled_at",
+        cancelled["status"] == "Cancelled" and cancelled["cancelled_at"] is not None,
+    )
+
+    # Check request permissions, followed fixtures and the booking lifecycle.
+    check_match_flow(club_client, rm_client, check)
 
     # Concurrency test (10 threads, capacity 5)
     conn = db.get_db_connection()
@@ -329,7 +404,7 @@ def run_all_tests():
     cur.close()
     conn.close()
 
-    barrier = threading.Barrier(10)
+    barrier = threading.Barrier(10, timeout=30)
     conc_results = []
     lock = threading.Lock()
 
@@ -348,7 +423,7 @@ def run_all_tests():
     for t in threads:
         t.join()
     sold_total = int(db.fetch_one("SELECT COALESCE(SUM(quantity), 0) AS sold FROM TICKET_BOOKING WHERE match_id = %s AND status = 'Booked'", (conc_match_id,))["sold"])
-    check("M1-Concurrency: 10 threads on cap-5 match never overbook", sold_total == 5 and conc_results.count(True) == 5)
+    check("M1-Concurrency: 10 threads on cap-5 match never overbook", sold_total == 5 and len(conc_results) == 10 and conc_results.count(True) == 5)
 
     # ============================================================
     # B. MILESTONE 2: ACCESS CONTROL & DATA ISOLATION

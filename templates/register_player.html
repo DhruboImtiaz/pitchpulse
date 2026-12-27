@@ -43,8 +43,8 @@
                         <div class="col-md-6">
                             <label for="position" class="form-label fw-semibold">Position</label>
                             <select id="position" name="position" class="form-select" required>
-                                {% for pos in positions %}
-                                    <option value="{{ pos }}" {% if form_data.position == pos %}selected{% endif %}>{{ pos }}</option>
+                                {% for position in positions %}
+                                    <option value="{{ position }}" {% if form_data.position == position %}selected{% endif %}>{{ position }}</option>
                                 {% endfor %}
                             </select>
                         </div>

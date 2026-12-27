@@ -26,14 +26,14 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for s in upcoming_sessions %}
+                        {% for training in upcoming_sessions %}
                             <tr>
-                                <td><strong>{{ s.session_date }}</strong></td>
-                                <td>{{ s.start_time | format_time }} &ndash; {{ s.end_time | format_time }}</td>
-                                <td>{{ s.location }}</td>
-                                <td>{{ s.focus }}</td>
+                                <td><strong>{{ training.session_date }}</strong></td>
+                                <td>{{ training.start_time | format_time }} &ndash; {{ training.end_time | format_time }}</td>
+                                <td>{{ training.location }}</td>
+                                <td>{{ training.focus }}</td>
                                 <td>
-                                    <a href="{{ url_for('training.session_attendance', session_id=s.session_id) }}" class="btn btn-outline-secondary btn-sm">
+                                    <a href="{{ url_for('training.session_attendance', session_id=training.session_id) }}" class="btn btn-outline-secondary btn-sm">
                                         Preview Roster
                                     </a>
                                 </td>
@@ -65,21 +65,21 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for s in past_sessions %}
+                        {% for training in past_sessions %}
                             <tr>
-                                <td><strong>{{ s.session_date }}</strong></td>
-                                <td>{{ s.start_time | format_time }} &ndash; {{ s.end_time | format_time }}</td>
-                                <td>{{ s.location }}</td>
-                                <td>{{ s.focus }}</td>
+                                <td><strong>{{ training.session_date }}</strong></td>
+                                <td>{{ training.start_time | format_time }} &ndash; {{ training.end_time | format_time }}</td>
+                                <td>{{ training.location }}</td>
+                                <td>{{ training.focus }}</td>
                                 <td>
-                                    {% if s.marked_count > 0 %}
-                                        <span class="badge text-bg-success">{{ s.marked_count }} marked</span>
+                                    {% if training.marked_count > 0 %}
+                                        <span class="badge text-bg-success">{{ training.marked_count }} marked</span>
                                     {% else %}
                                         <span class="badge text-bg-warning">Unmarked</span>
                                     {% endif %}
                                 </td>
                                 <td>
-                                    <a href="{{ url_for('training.session_attendance', session_id=s.session_id) }}" class="btn btn-pitch btn-sm">
+                                    <a href="{{ url_for('training.session_attendance', session_id=training.session_id) }}" class="btn btn-pitch btn-sm">
                                         Record Attendance
                                     </a>
                                 </td>

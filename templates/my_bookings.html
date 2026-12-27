@@ -27,29 +27,29 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for b in bookings %}
+                        {% for booking in bookings %}
                             <tr>
-                                <td>#{{ b.booking_id }}</td>
-                                <td><strong>{{ b.home_club_name }}</strong> vs <strong>{{ b.away_club_name }}</strong></td>
-                                <td>{{ b.match_date }} {{ b.kickoff_time | format_time }}</td>
-                                <td>{{ b.venue }}</td>
-                                <td>{{ b.booked_at | format_datetime }}</td>
-                                <td class="text-end">{{ b.quantity }}</td>
-                                <td class="text-end">${{ b.unit_price | format_money }}</td>
-                                <td class="text-end fw-semibold">${{ b.total_cost | format_money }}</td>
+                                <td>#{{ booking.booking_id }}</td>
+                                <td><strong>{{ booking.home_club_name }}</strong> vs <strong>{{ booking.away_club_name }}</strong></td>
+                                <td>{{ booking.match_date }} {{ booking.kickoff_time | format_time }}</td>
+                                <td>{{ booking.venue }}</td>
+                                <td>{{ booking.booked_at | format_datetime }}</td>
+                                <td class="text-end">{{ booking.quantity }}</td>
+                                <td class="text-end">${{ booking.unit_price | format_money }}</td>
+                                <td class="text-end fw-semibold">${{ booking.total_cost | format_money }}</td>
                                 <td>
-                                    {% if b.status == 'Booked' %}
+                                    {% if booking.status == 'Booked' %}
                                         <span class="badge text-bg-success">Booked</span>
                                     {% else %}
                                         <span class="badge text-bg-secondary">Cancelled</span>
-                                        {% if b.cancelled_at %}
-                                            <div class="small text-muted">{{ b.cancelled_at | format_datetime }}</div>
+                                        {% if booking.cancelled_at %}
+                                            <div class="small text-muted">{{ booking.cancelled_at | format_datetime }}</div>
                                         {% endif %}
                                     {% endif %}
                                 </td>
                                 <td>
-                                    {% if b.status == 'Booked' and b.is_future %}
-                                        <form method="post" action="{{ url_for('fan.cancel_booking', booking_id=b.booking_id) }}" class="m-0">
+                                    {% if booking.status == 'Booked' and booking.is_future %}
+                                        <form method="post" action="{{ url_for('fan.cancel_booking', booking_id=booking.booking_id) }}" class="m-0">
                                             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                                             <button type="submit" class="btn btn-danger btn-sm">Cancel</button>
                                         </form>

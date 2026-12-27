@@ -26,8 +26,8 @@
             <div class="col-md-4">
                 <select name="position" class="form-select">
                     <option value="">All Positions</option>
-                    {% for pos in positions %}
-                        <option value="{{ pos }}" {% if position_filter == pos %}selected{% endif %}>{{ pos }}</option>
+                    {% for position in positions %}
+                        <option value="{{ position }}" {% if position_filter == position %}selected{% endif %}>{{ position }}</option>
                     {% endfor %}
                 </select>
             </div>
@@ -59,18 +59,18 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for p in roster %}
+                        {% for player in roster %}
                             <tr>
-                                <td><strong>#{{ p.jersey_no }}</strong></td>
-                                <td><strong>{{ p.name }}</strong></td>
-                                <td>{{ p.age }}</td>
-                                <td>{{ p.position }}</td>
-                                <td>{{ p.end_date }}</td>
-                                <td class="text-end">${{ p.monthly_salary | format_money }}</td>
+                                <td><strong>#{{ player.jersey_no }}</strong></td>
+                                <td><strong>{{ player.name }}</strong></td>
+                                <td>{{ player.age }}</td>
+                                <td>{{ player.position }}</td>
+                                <td>{{ player.end_date }}</td>
+                                <td class="text-end">${{ player.monthly_salary | format_money }}</td>
                                 <td>
                                     <div class="d-flex gap-1 flex-wrap">
-                                        <a href="{{ url_for('players.contract_payments', contract_id=p.contract_id) }}" class="btn btn-outline-success btn-sm">Payments</a>
-                                        <a href="{{ url_for('players.renew_contract', contract_id=p.contract_id) }}" class="btn btn-outline-secondary btn-sm">Renew</a>
+                                        <a href="{{ url_for('players.contract_payments', contract_id=player.contract_id) }}" class="btn btn-outline-success btn-sm">Payments</a>
+                                        <a href="{{ url_for('players.renew_contract', contract_id=player.contract_id) }}" class="btn btn-outline-secondary btn-sm">Renew</a>
                                     </div>
                                 </td>
                             </tr>
@@ -102,17 +102,17 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for c in other_contracts %}
+                        {% for contract in other_contracts %}
                             <tr>
-                                <td><strong>{{ c.name }}</strong></td>
-                                <td>{{ c.age }}</td>
-                                <td>{{ c.position }}</td>
-                                <td>#{{ c.jersey_no }}</td>
-                                <td>{{ c.start_date }} to {{ c.end_date }}</td>
+                                <td><strong>{{ contract.name }}</strong></td>
+                                <td>{{ contract.age }}</td>
+                                <td>{{ contract.position }}</td>
+                                <td>#{{ contract.jersey_no }}</td>
+                                <td>{{ contract.start_date }} to {{ contract.end_date }}</td>
                                 <td>
-                                    {% if c.display_state == 'Scheduled' %}
+                                    {% if contract.display_state == 'Scheduled' %}
                                         <span class="badge text-bg-info">Scheduled</span>
-                                    {% elif c.display_state == 'Expired' %}
+                                    {% elif contract.display_state == 'Expired' %}
                                         <span class="badge text-bg-warning">Expired</span>
                                     {% else %}
                                         <span class="badge text-bg-secondary">Ended</span>
@@ -120,8 +120,8 @@
                                 </td>
                                 <td>
                                     <div class="d-flex gap-1 flex-wrap">
-                                        <a href="{{ url_for('players.contract_payments', contract_id=c.contract_id) }}" class="btn btn-outline-success btn-sm">Payments</a>
-                                        <a href="{{ url_for('players.create_subsequent_contract', player_id=c.player_id) }}" class="btn btn-pitch btn-sm">New Contract</a>
+                                        <a href="{{ url_for('players.contract_payments', contract_id=contract.contract_id) }}" class="btn btn-outline-success btn-sm">Payments</a>
+                                        <a href="{{ url_for('players.create_subsequent_contract', player_id=contract.player_id) }}" class="btn btn-pitch btn-sm">New Contract</a>
                                     </div>
                                 </td>
                             </tr>

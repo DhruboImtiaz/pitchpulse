@@ -41,30 +41,30 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for c in contracts %}
+                        {% for contract in contracts %}
                             <tr>
-                                <td>#{{ c.contract_id }}</td>
+                                <td>#{{ contract.contract_id }}</td>
                                 <td>
-                                    <strong>{{ c.player_name }}</strong>
-                                    <div class="small text-muted">{{ c.player_position }}</div>
+                                    <strong>{{ contract.player_name }}</strong>
+                                    <div class="small text-muted">{{ contract.player_position }}</div>
                                 </td>
-                                <td>#{{ c.jersey_no }}</td>
-                                <td>{{ c.start_date }}</td>
+                                <td>#{{ contract.jersey_no }}</td>
+                                <td>{{ contract.start_date }}</td>
                                 <td>
-                                    {{ c.end_date }}
-                                    {% if c.display_state == 'Active' and c.days_remaining >= 0 and c.days_remaining <= 30 %}
+                                    {{ contract.end_date }}
+                                    {% if contract.display_state == 'Active' and contract.days_remaining >= 0 and contract.days_remaining <= 30 %}
                                         <div class="small text-warning fw-semibold">
-                                            {% if c.days_remaining == 0 %}Expires today{% else %}{{ c.days_remaining }} day(s) left{% endif %}
+                                            {% if contract.days_remaining == 0 %}Expires today{% else %}{{ contract.days_remaining }} day(s) left{% endif %}
                                         </div>
                                     {% endif %}
                                 </td>
-                                <td class="text-end">${{ c.monthly_salary | format_money }}</td>
+                                <td class="text-end">${{ contract.monthly_salary | format_money }}</td>
                                 <td>
-                                    {% if c.display_state == 'Active' %}
+                                    {% if contract.display_state == 'Active' %}
                                         <span class="badge text-bg-success">Active</span>
-                                    {% elif c.display_state == 'Scheduled' %}
+                                    {% elif contract.display_state == 'Scheduled' %}
                                         <span class="badge text-bg-info">Scheduled</span>
-                                    {% elif c.display_state == 'Expired' %}
+                                    {% elif contract.display_state == 'Expired' %}
                                         <span class="badge text-bg-warning">Expired</span>
                                     {% else %}
                                         <span class="badge text-bg-secondary">Ended</span>
@@ -72,12 +72,12 @@
                                 </td>
                                 <td>
                                     <div class="d-flex gap-1 flex-wrap">
-                                        <a href="{{ url_for('players.contract_payments', contract_id=c.contract_id) }}" class="btn btn-outline-success btn-sm">Payments</a>
-                                        {% if c.display_state == 'Active' %}
-                                            <a href="{{ url_for('players.renew_contract', contract_id=c.contract_id) }}" class="btn btn-outline-secondary btn-sm">Renew</a>
+                                        <a href="{{ url_for('players.contract_payments', contract_id=contract.contract_id) }}" class="btn btn-outline-success btn-sm">Payments</a>
+                                        {% if contract.display_state == 'Active' %}
+                                            <a href="{{ url_for('players.renew_contract', contract_id=contract.contract_id) }}" class="btn btn-outline-secondary btn-sm">Renew</a>
                                             <form
                                                 method="post"
-                                                action="{{ url_for('players.end_contract', contract_id=c.contract_id) }}"
+                                                action="{{ url_for('players.end_contract', contract_id=contract.contract_id) }}"
                                                 class="m-0"
                                                 onsubmit="return confirm('End this contract as of today? Today will be its final covered date.');"
                                             >
@@ -85,7 +85,7 @@
                                                 <button type="submit" class="btn btn-danger btn-sm">End</button>
                                             </form>
                                         {% else %}
-                                            <a href="{{ url_for('players.create_subsequent_contract', player_id=c.player_id) }}" class="btn btn-pitch btn-sm">New Contract</a>
+                                            <a href="{{ url_for('players.create_subsequent_contract', player_id=contract.player_id) }}" class="btn btn-pitch btn-sm">New Contract</a>
                                         {% endif %}
                                     </div>
                                 </td>

@@ -1,12 +1,12 @@
 # PitchPulse — DBMS Viva Preparation Guide
 
-This guide explains the exact database design, SQL queries, and Flask backend implemented in PitchPulse in plain, straightforward English.
+For features 4, 7 and 8, start with [One match, three features](MATCH_FLOW.md). It connects the HTML forms, Flask routes and MySQL queries in demo order.
 
 ---
 
 ## A. Database Design Explanation
 
-PitchPulse uses **5 tables** in the `pitchpulse` MySQL database (`InnoDB` engine, `utf8mb4` character set): `CLUB`, `FAN`, `` `MATCH` ``, `FOLLOWS`, and `TICKET_BOOKING`.
+PitchPulse uses **10 tables**. Sections A–F cover the five used for matches, following and tickets. Sections G–K cover the five used for players, contracts, salary payments, training and attendance.
 
 ### Table-by-Table Breakdown
 
@@ -106,7 +106,7 @@ PitchPulse uses **5 tables** in the `pitchpulse` MySQL database (`InnoDB` engine
 6. **ER-to-Relational Mapping:**
    - Strong entities (`CLUB`, `FAN`, `` `MATCH` ``, `TICKET_BOOKING`) map directly to tables with their own primary keys.
    - 1:N relationships (`Hosts`, `Visits`, `Makes`, `Booked For`) map by placing the `1`-side PK as a foreign key on the `N`-side table (`home_club_id`, `away_club_id`, `fan_id`, `match_id`).
-   - The M:N relationship (`Follows`) maps to a new table `FOLLOWS` whose primary key is the combination of both entity PKs `(fan_id, club_id)` plus its relationship attribute `followed_on`.
+   - The M:N relationship (`Follows`) maps to a new table `FOLLOWS` with the composite key `(fan_id, club_id)`. The timestamp `followed_on` is a non-key attribute.
 
 ---
 
@@ -116,7 +116,7 @@ Assuming standard single-valued attributes and that each surrogate key uniquely 
 
 ### 1. First Normal Form (1NF)
 - **Rule:** Every column holds atomic (indivisible) values, and there are no repeating groups or multi-valued attributes.
-- **In PitchPulse:** Every table has a primary key and atomic columns (e.g., we do NOT store a comma-separated list of `followed_club_ids` inside `FAN`; instead each follow is one row in `FOLLOWS`). All 5 tables satisfy **1NF**.
+- **In PitchPulse:** Every table has a primary key and atomic columns (e.g., we do NOT store a comma-separated list of `followed_club_ids` inside `FAN`; instead each follow is one row in `FOLLOWS`). All five Milestone 1 tables satisfy **1NF**.
 
 ### 2. Second Normal Form (2NF)
 - **Rule:** Must be in 1NF, and every non-key attribute must depend on the **entire** primary key (no partial dependencies).
@@ -134,7 +134,7 @@ Assuming standard single-valued attributes and that each surrogate key uniquely 
   - `` `MATCH` ``: `match_id → {match_date, kickoff_time, venue, request_status, home_score, away_score, ticket_price, capacity, home_club_id, away_club_id}`. Assuming a club can play at different venues or neutral grounds and ticket price/capacity are chosen per match, `venue` and `capacity` depend on `match_id`, not transitively on `home_club_id`. (Also, we did NOT store club names or derived winner/remaining seats inside `` `MATCH` ``.)
   - `FOLLOWS`: `(fan_id, club_id) → followed_on`. Only one non-key attribute, so transitive dependency is impossible.
   - `TICKET_BOOKING`: `booking_id → {booked_at, quantity, unit_price, status, cancelled_at, fan_id, match_id}`. Because `unit_price` is a historical snapshot at booking time (not dynamically tied to `` `MATCH`.ticket_price `` after booking), `match_id` does NOT functionally determine `TICKET_BOOKING.unit_price`. Also we did NOT store `total_cost` (which would depend on `quantity` and `unit_price`).
-- Under these assumptions, all 5 tables are in **3NF**.
+- Under these assumptions, the five Milestone 1 tables are in **3NF**.
 
 ---
 
@@ -160,7 +160,7 @@ ORDER BY m.match_date ASC, m.kickoff_time ASC;
 - **`TIMESTAMP(m.match_date, m.kickoff_time) > NOW()`:** Combines date and time to check if kickoff is still in the future.
 - **`OR` inside parentheses:** Shows matches where the logged-in club is either the home team or the away team.
 
-### 2. Personalized Fan Feed Without Duplicate Rows (`fan_dashboard` in `fan_routes.py`)
+### 2. Personalized Fan Feed Without Duplicate Rows (`get_fan_matches` in `fan_routes.py`)
 ```sql
 SELECT
     m.match_id, m.match_date, m.kickoff_time, m.venue,
@@ -178,17 +178,18 @@ WHERE m.request_status = 'Accepted'
   AND TIMESTAMP(m.match_date, m.kickoff_time) > NOW()
   AND m.home_score IS NULL
   AND m.away_score IS NULL
-  AND EXISTS (
+  AND (%s IS NULL OR EXISTS (
       SELECT 1
       FROM FOLLOWS AS f
       WHERE f.fan_id = %s
         AND (f.club_id = m.home_club_id OR f.club_id = m.away_club_id)
-  )
+  ))
 GROUP BY
     m.match_id, m.match_date, m.kickoff_time, m.venue,
     m.ticket_price, m.capacity, home.name, away.name
 ORDER BY m.match_date ASC, m.kickoff_time ASC;
 ```
+- The dashboard passes the same fan ID twice. The Matches page passes `(None, None)`, so the first condition allows every qualifying match.
 - **Why `EXISTS` instead of `JOIN FOLLOWS`?** If a fan follows **both** Barcelona and Real Madrid, joining `FOLLOWS` directly would produce **2 rows** for Barcelona vs Real Madrid — which would both duplicate the match AND double-count `SUM(tb.quantity)`! `EXISTS` checks whether *at least one* matching row exists in `FOLLOWS`, returning each match **at most once** and keeping `SUM(tb.quantity)` exact.
 - **Why `LEFT JOIN TICKET_BOOKING ... ON ... AND tb.status = 'Booked'`?** Putting `tb.status = 'Booked'` in the `ON` clause (not `WHERE`) keeps matches that have zero active bookings, and `COALESCE(SUM(tb.quantity), 0)` converts `NULL` into `0`.
 
@@ -225,11 +226,12 @@ SELECT
     MAX(CASE WHEN f.fan_id = %s THEN 1 ELSE 0 END) AS is_following
 FROM CLUB AS c
 LEFT JOIN FOLLOWS AS f ON c.club_id = f.club_id
-WHERE (%s = '' OR c.name LIKE %s OR c.city LIKE %s)
+WHERE c.name LIKE %s OR c.city LIKE %s
 GROUP BY c.club_id, c.name, c.city
 ORDER BY c.name ASC;
 ```
-- **`(%s = '' OR c.name LIKE %s OR c.city LIKE %s)`:** Runs one clean query whether the user entered a search term or left the box empty, using parameterized `%search_text%` to prevent SQL injection.
+- The search for Madrid passes `%Madrid%` twice, once for the name and once for the city. An empty search produces `%%` and finds every club.
+- `MAX(CASE ...)` returns 1 if any row in that group belongs to the logged-in fan. The template then shows Unfollow.
 - **`COUNT(f.fan_id)`:** Counts non-NULL follower rows (returns `0` for clubs with no followers, whereas `COUNT(*)` with `LEFT JOIN` would mistakenly return `1`).
 
 ### 5. Safe Booking Transaction (`book_ticket` in `fan_routes.py`)
@@ -258,12 +260,13 @@ VALUES (%s, %s, 'Booked', NULL, %s, %s);
 
 ## E. Backend Explanation
 
-- **How Flask is organized in PitchPulse:** Instead of putting all routes into one giant file, PitchPulse uses standard Flask **Blueprints** across four small Python files:
-  - `app.py`: Creates the Flask app, registers template filters (`format_time`, `format_money`, `format_datetime`), error handlers (`404`, `500`), CSRF template variable, and registers the three blueprints.
-  - `auth_routes.py`: Login, logout, CSRF helpers (`get_csrf_token`, `is_valid_csrf`), and `check_access(required_role)`.
-  - `club_routes.py`: All club routes (dashboard, create match, match requests, accept/reject, club matches, record result, ticket sales).
-  - `fan_routes.py`: All fan routes (dashboard/feed, explore clubs, follow/unfollow, followed clubs, all matches, book ticket transaction, my bookings, cancel booking).
-- **GET vs POST:** `GET` requests only read/display data (viewing dashboards, searching clubs). `POST` requests modify database state (login, logout, creating/accepting/rejecting matches, recording scores, following/unfollowing, booking/cancelling tickets) and include a hidden `csrf_token`.
+- **How Flask is organized.** [app.py](app.py) registers five Blueprints, the shared form token, error handlers and formatting filters.
+  - [auth_routes.py](auth_routes.py) handles login, logout, session checks and CSRF.
+  - [club_routes.py](club_routes.py) handles the club dashboard, match requests, scores and ticket sales.
+  - [fan_routes.py](fan_routes.py) handles following, the feed, fixture browsing and bookings.
+  - [players_routes.py](players_routes.py) handles registration, contracts and salary payments.
+  - [training_routes.py](training_routes.py) handles sessions, attendance and reports.
+- **GET and POST.** GET reads and displays information. POST submits a change. Login and logout change the session. Other forms may insert, update or delete database rows. POST forms include a hidden `csrf_token`.
 - **HTML Forms → Flask:** When a user clicks submit, the browser sends form fields in `request.form`. Flask reads them with `request.form.get("field_name")`, validates them against business rules and MySQL column limits (`DECIMAL(10,2)` max `99999999.99` with at most 2 decimal places, `INT UNSIGNED` `1..4294967295`, `TINYINT UNSIGNED` `0..255`), and executes parameterized SQL.
 - **Flask ↔ MySQL (`db.py`):**
   - `get_db_connection()` creates a MySQL connection using `mysql.connector.connect(...)`.
@@ -272,7 +275,7 @@ VALUES (%s, %s, 'Booked', NULL, %s, %s);
 - **Safe Initialization, Reset, and Testing:**
   - `database/schema.sql` uses `CREATE ... IF NOT EXISTS` so running it never destroys data; destructive drops live separately in `database/reset_db.sql`.
   - `seed.py` refuses to overwrite existing data unless explicitly invoked with `python seed.py --reset`.
-  - `tests/test_pitchpulse.py` switches `db.set_database_name(config.TEST_DB_NAME)` to run exclusively on `pitchpulse_test`, never modifying the main `pitchpulse` database.
+  - `tests/test_pitchpulse.py` switches `db.set_database_name(EXPECTED_TEST_DB)` to run exclusively on `pitchpulse_test`, never modifying the main `pitchpulse` database.
 - **Dictionary Cursors, `fetchone()`, and `fetchall()`:**
   - `cursor(dictionary=True)` returns rows as Python dicts (e.g., `match["ticket_price"]`) instead of positional tuples (`match[7]`).
   - `fetchone()` returns a single row dict (or `None`), used for login lookups, counts, and single-match details.
@@ -286,9 +289,9 @@ VALUES (%s, %s, 'Booked', NULL, %s, %s);
 
 ### Complete Request-Response Paths
 
-1. **Create Match Request:** Club fills form on `/club/matches/create` → `POST /club/matches/create` → CSRF & server validation (opponent exists, not self, future date/time, price ≥ 0, capacity > 0, no duplicate Pending/Accepted) → `INSERT INTO `MATCH` (... 'Pending')` + `COMMIT` → redirect to `/club/requests` with success flash message.
+1. **Create Match Request:** Club fills form on `/club/matches/create` → `POST /club/matches/create` → CSRF & server validation (opponent exists, not self, future date/time, price ≥ 0, capacity > 0, no duplicate Pending/Accepted) → `` INSERT INTO `MATCH` (... 'Pending') `` + `COMMIT` → redirect to `/club/requests` with success flash message.
 2. **Follow Club:** Fan clicks Follow on `/fan/clubs` → `POST /fan/clubs/<club_id>/follow` → check Fan role & CSRF, check club exists → `INSERT INTO FOLLOWS (fan_id, club_id)` + `COMMIT` (or catch error 1062 duplicate PK) → redirect to `/fan/clubs` showing updated `Following` badge.
-3. **Book Tickets:** Fan submits quantity on `/fan/matches/<match_id>/book` → `POST /fan/matches/<match_id>/book` → check Fan role, CSRF, `quantity >= 1` → `START TRANSACTION` → `SELECT ... FROM `MATCH` FOR UPDATE` → verify `Accepted` & future kickoff → `SUM(quantity)` of `'Booked'` rows → if insufficient, `ROLLBACK` and flash remaining seats; else `INSERT INTO TICKET_BOOKING` using DB `ticket_price` + `COMMIT` → redirect to `/fan/bookings` showing confirmation.
+3. **Book Tickets:** Fan submits quantity on `/fan/matches/<match_id>/book` → `POST /fan/matches/<match_id>/book` → check Fan role, CSRF, `quantity >= 1` → `START TRANSACTION` → `` SELECT ... FROM `MATCH` FOR UPDATE `` → verify `Accepted` & future kickoff → `SUM(quantity)` of `'Booked'` rows → if insufficient, `ROLLBACK` and flash remaining seats; else `INSERT INTO TICKET_BOOKING` using DB `ticket_price` + `COMMIT` → redirect to `/fan/bookings` showing confirmation.
 4. **Cancel Booking:** Fan clicks Cancel on `/fan/bookings` → `POST /fan/bookings/<booking_id>/cancel` → verify Fan role, CSRF, booking exists, `booking.fan_id == session["user_id"]`, status is `'Booked'`, kickoff in future → `UPDATE TICKET_BOOKING SET status = 'Cancelled', cancelled_at = CURRENT_TIMESTAMP` + `COMMIT` → redirect to `/fan/bookings`; seats automatically reappear in availability queries.
 
 ---
@@ -348,7 +351,7 @@ VALUES (%s, %s, 'Booked', NULL, %s, %s);
 26. **What is `ONLY_FULL_GROUP_BY` and how do your queries comply with it?**
     MySQL's strict mode requires every non-aggregated column in `SELECT` to appear in `GROUP BY` (or be functionally dependent on it). All our aggregate queries list every non-aggregated selected column in `GROUP BY`.
 27. **How do you prevent overbooking when two fans try to book the last tickets at the exact same moment?**
-    Inside `book_ticket()`, we start a MySQL transaction and run `SELECT ... FROM `MATCH` WHERE match_id = %s FOR UPDATE`. This locks that match row so the second transaction waits until the first commits or rolls back, then reads the updated booked count.
+    Inside `book_ticket()`, we start a MySQL transaction and run `` SELECT ... FROM `MATCH` WHERE match_id = %s FOR UPDATE ``. This locks that match row so the second transaction waits until the first commits or rolls back, then reads the updated booked count.
 28. **What happens if an error occurs halfway through a booking transaction?**
     The `except` block calls `connection.rollback()`, undoing any partial changes and releasing the row lock, and the `finally` block closes the cursor and connection.
 29. **How do parameterized queries prevent SQL injection?**
@@ -410,10 +413,10 @@ Milestone 2 adds **5 tables** to `pitchpulse` (10 application tables total), all
 
 ### 1NF, 2NF, 3NF Verification (All 5 New Tables)
 - **1NF:** Every column holds atomic values (`PLAYER` has no repeating list of contracts; `TRAINING_SESSION` has no list of attendee IDs).
-- **2NF:** Single-column PK tables (`PLAYER`, `CONTRACT`, `TRAINING_SESSION`) cannot have partial dependencies. For composite-PK tables:
-  - `SALARY_PAYMENT(contract_id, salary_month)`: `amount` and `paid_on` depend on *both* which contract and which month was paid (neither alone determines `paid_on`).
+- **2NF.** Check each non-prime attribute against the whole of every candidate key. The two declared composite primary keys deserve particular attention.
+  - `SALARY_PAYMENT(contract_id, salary_month)` identifies one payment. A payment date can vary by month. If every month must always pay the same fixed rate per contract, then `contract_id` alone determines `amount`, a partial dependency. The app copies the agreed amount for history. Treating payments as independent historical amounts requires that they could vary within a contract.
   - `ATTENDS(player_id, session_id)`: `attendance_status` depends on *both* which player and which session.
-- **3NF:** No non-key attribute determines another non-key attribute. `SALARY_PAYMENT.amount` is a historical transaction snapshot (not transitively derived if a future contract rate changes); derived metrics (`age`, `days_remaining`, `total_paid`, attendance percentages) are calculated via SQL/Python rather than stored.
+- **3NF.** For each nontrivial dependency, the determinant must be a superkey or the dependent attribute must belong to a candidate key. If the fixed-rate dependency above holds, the payment table also fails 3NF. Explain this assumption before claiming normalization.
 
 ### Enforced by MySQL vs. Enforced in Flask
 | Enforced Directly by MySQL | Enforced in Flask (Application Logic & Transactions) |
@@ -433,10 +436,10 @@ Milestone 2 adds **5 tables** to `pitchpulse` (10 application tables total), all
 `User submits form on /club/players/register` → `POST /club/players/register` (`players_routes.py:register_player`) → checks `check_access("club")`, `is_valid_csrf()`, validates name, `dob < today`, `position`, `end_date >= start_date`, `monthly_salary` (`DECIMAL(10,2)`), `jersey_no` (`1..99`) → opens ONE `get_db_connection()`, runs `connection.start_transaction()`, locks `CLUB` row (`FOR UPDATE`), checks jersey overlap → `INSERT INTO PLAYER`, reads `cursor.lastrowid`, `INSERT INTO CONTRACT` using `session["user_id"]` → `connection.commit()` (or rolls back BOTH on any failure) → flashes success and redirects to `/club/players` showing the new player in the active roster with SQL-calculated age.
 
 ### 2. Recording a Monthly Salary Payment
-`Club selects month (e.g. 2026-12) on /club/contracts/1/payments` → `POST /club/contracts/1/payments` (`players_routes.py:contract_payments`) → verifies club role, CSRF, ownership (`contract.club_id == session["user_id"]`), re-reads authoritative `monthly_salary` and dates from `CONTRACT` (ignoring any tampered form amount), converts `YYYY-MM` to `YYYY-MM-01`, checks contract started, month not in future, and `[month_start, month_end]` intersects `[start_date, end_date]` → `INSERT INTO SALARY_PAYMENT (contract_id, salary_month, amount, paid_on)` with `paid_on = CURDATE()` (catches MySQL error `1062` if already paid) → commits and redirects back to `/club/contracts/1/payments`, displaying the new payment row and updated `COALESCE(SUM(amount), 0.00)` total.
+`Club selects month (e.g. 2026-12) on /club/contracts/1/payments` → `POST /club/contracts/1/payments` (`players_routes.py:contract_payments`) → verifies club role, CSRF, ownership (`contract.club_id == session["user_id"]`), uses the salary and dates loaded by `get_owned_contract` on POST, then calls `record_payment`, converts `YYYY-MM` to `YYYY-MM-01`, checks contract started, month not in future, and the month falls between the start and end months inclusive → `INSERT INTO SALARY_PAYMENT (contract_id, salary_month, amount, paid_on)` with `paid_on = date.today()` (catches MySQL error `1062` if already paid) → commits and redirects back to `/club/contracts/1/payments`, displaying the new payment row and updated `COALESCE(SUM(amount), 0.00)` total.
 
 ### 3. Recording Training Attendance
-`Club picks statuses on /club/training/5/attendance and clicks Save Attendance` → `POST /club/training/5/attendance` (`training_routes.py:session_attendance`) → verifies club role, CSRF, session ownership, and `has_started = 1` → queries historical eligible player IDs (`c.start_date <= ts.session_date AND c.end_date >= ts.session_date`) → validates EVERY `status_<player_id>` field (rejecting the entire batch with zero writes if any player ID is ineligible or status is invalid; skipping blank Unmarked values so saved rows are never erased) → opens ONE transaction and runs `INSERT INTO ATTENDS ... ON DUPLICATE KEY UPDATE attendance_status = VALUES(attendance_status)` for each mark → `connection.commit()` → redirects to `/club/training/5/attendance` showing preselected saved statuses.
+`Club picks statuses on /club/training/5/attendance and clicks Save Attendance` → `POST /club/training/5/attendance` (`training_routes.py:session_attendance`) → verifies club role, CSRF, session ownership, and `has_started = 1` → queries historical eligible player IDs (`c.start_date <= ts.session_date AND c.end_date >= ts.session_date`) → validates EVERY `status_<player_id>` field (rejecting the entire batch with zero writes if any player ID is ineligible or status is invalid; skipping blank Unmarked values so saved rows are never erased) → opens ONE transaction and runs `INSERT INTO ATTENDS ... ON DUPLICATE KEY UPDATE attendance_status = %s` for each mark → `connection.commit()` → redirects to `/club/training/5/attendance` showing preselected saved statuses.
 
 ---
 
@@ -486,7 +489,7 @@ Milestone 2 adds **5 tables** to `pitchpulse` (10 application tables total), all
 1. **Login & Dashboard (30s):** Log in as **Barcelona** (`barcelona@example.com` / `password123`). Point out the updated Club Dashboard showing **Contracts Expiring Within 30 Days (`1`)** and **Next Training Session** alongside Milestone 1 match/ticket stats.
 2. **Roster, Registration & Contracts (90s):**
    - Open **Players** → show active roster (Ter Stegen `#1`, Pedri `#8`, Yamal `#19`) with SQL-calculated ages, plus **Scheduled & Historical Contracts** (Ronald Araujo `Ended`, Gavi Paez `Scheduled`).
-   - Open **Register Player** → briefly try jersey `#1` (shows atomic rollback & conflict message), then register a new player with a free jersey (e.g. `#21`).
+   - Open **Register Player** → briefly try jersey `#1` (shows the conflict check before any insert), then register a new player with a free jersey (e.g. `#21`).
    - Open **Contracts → Expiring Soon (30d)** → show Marc-Andre ter Stegen (`15 days left`), click **Renew** to extend his `end_date`, and note how `contract_id`, salary, and past payments stay intact.
 3. **Salary Payments (45s):**
    - Click **Payments** on Ter Stegen's contract → show existing paid month and total (`COALESCE(SUM(amount), 0)`).

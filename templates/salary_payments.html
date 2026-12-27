@@ -70,11 +70,11 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for pay in payments %}
+                        {% for payment in payments %}
                             <tr>
-                                <td><strong>{{ pay.salary_month | format_month }}</strong></td>
-                                <td class="text-end">${{ pay.amount | format_money }}</td>
-                                <td>{{ pay.paid_on }}</td>
+                                <td><strong>{{ payment.salary_month | format_month }}</strong></td>
+                                <td class="text-end">${{ payment.amount | format_money }}</td>
+                                <td>{{ payment.paid_on }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>

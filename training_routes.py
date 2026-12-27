@@ -103,6 +103,10 @@ def create_session():
         flash("Please provide a valid date, start time, and end time.", "danger")
         return render_template("training_form.html", form_data=form_data)
 
+    if start_time.tzinfo is not None or end_time.tzinfo is not None:
+        flash("Use local training times.", "danger")
+        return render_template("training_form.html", form_data=form_data)
+
     if end_time <= start_time:
         flash("End time must be strictly after start time on the same day.", "danger")
         return render_template("training_form.html", form_data=form_data)
@@ -234,53 +238,54 @@ def session_attendance(session_id):
             statuses=VALID_ATTENDANCE_STATUSES,
         )
 
+    sheet_url = url_for("training.session_attendance", session_id=session_id)
     if not is_valid_csrf():
         flash("Invalid form submission.", "danger")
-        return redirect(url_for("training.session_attendance", session_id=session_id))
+        return redirect(sheet_url)
 
     if not training_session["has_started"]:
         flash("Attendance cannot be recorded before the training session has started.", "danger")
-        return redirect(url_for("training.session_attendance", session_id=session_id))
+        return redirect(sheet_url)
 
     eligible_ids = set()
     for row in eligible_players:
         eligible_ids.add(row["player_id"])
 
     # Validate the entire submitted batch before writing anything
-    updates_to_save = []
+    marks = []
     for key, raw_value in request.form.items():
         if not key.startswith("status_"):
             continue
 
-        player_id_str = key[len("status_"):]
+        player_id_str = key.removeprefix("status_")
         try:
-            pid = int(player_id_str)
+            player_id = int(player_id_str)
         except ValueError:
             flash("Invalid player identifier submitted. No attendance records were saved.", "danger")
-            return redirect(url_for("training.session_attendance", session_id=session_id))
+            return redirect(sheet_url)
 
-        if pid not in eligible_ids:
+        if player_id not in eligible_ids:
             flash(
                 "One or more submitted players are not eligible for this training session. "
                 "No attendance records were saved.",
                 "danger",
             )
-            return redirect(url_for("training.session_attendance", session_id=session_id))
+            return redirect(sheet_url)
 
-        status_val = raw_value.strip()
+        status = raw_value.strip()
         # Blank ("Unmarked") entries are skipped so previously saved rows are never silently erased
-        if status_val == "":
+        if status == "":
             continue
 
-        if status_val not in VALID_ATTENDANCE_STATUSES:
+        if status not in VALID_ATTENDANCE_STATUSES:
             flash("Invalid attendance status submitted. No attendance records were saved.", "danger")
-            return redirect(url_for("training.session_attendance", session_id=session_id))
+            return redirect(sheet_url)
 
-        updates_to_save.append((pid, status_val))
+        marks.append((player_id, status))
 
-    if not updates_to_save:
+    if not marks:
         flash("No attendance statuses were selected to save.", "info")
-        return redirect(url_for("training.session_attendance", session_id=session_id))
+        return redirect(sheet_url)
 
     # Save all validated marks in one atomic transaction using MySQL upsert on PK (player_id, session_id)
     connection = get_db_connection()
@@ -290,21 +295,21 @@ def session_attendance(session_id):
         upsert_query = """
             INSERT INTO ATTENDS (player_id, session_id, attendance_status)
             VALUES (%s, %s, %s)
-            ON DUPLICATE KEY UPDATE attendance_status = VALUES(attendance_status)
+            ON DUPLICATE KEY UPDATE attendance_status = %s
         """
-        for pid, status_val in updates_to_save:
-            cursor.execute(upsert_query, (pid, session_id, status_val))
+        for player_id, status in marks:
+            cursor.execute(upsert_query, (player_id, session_id, status, status))
         connection.commit()
     except mysql.connector.Error:
         connection.rollback()
         flash("Database error while saving attendance. No changes were saved.", "danger")
-        return redirect(url_for("training.session_attendance", session_id=session_id))
+        return redirect(sheet_url)
     finally:
         cursor.close()
         connection.close()
 
-    flash(f"Attendance saved for {len(updates_to_save)} player(s).", "success")
-    return redirect(url_for("training.session_attendance", session_id=session_id))
+    flash(f"Attendance saved for {len(marks)} player(s).", "success")
+    return redirect(sheet_url)
 
 
 # ------------------------------------------------------------
@@ -322,103 +327,77 @@ def attendance_report():
     start_raw = request.args.get("start_date", "").strip()
     end_raw = request.args.get("end_date", "").strip()
 
-    start_date = None
-    end_date = None
-    invalid_range = False
-
-    if start_raw:
-        try:
-            start_date = date.fromisoformat(start_raw)
-        except ValueError:
-            flash("Invalid start date format. Please use YYYY-MM-DD.", "danger")
-            invalid_range = True
-
-    if end_raw:
-        try:
-            end_date = date.fromisoformat(end_raw)
-        except ValueError:
-            flash("Invalid end date format. Please use YYYY-MM-DD.", "danger")
-            invalid_range = True
-
-    if not invalid_range and start_date is not None and end_date is not None and start_date > end_date:
-        flash("Start date cannot be after end date.", "danger")
-        invalid_range = True
-
-    report_rows = []
-    if not invalid_range:
-        # Count ts.session_id (not COUNT(*)) so players with 0 started sessions show 0.
-        # Keep session date filters in the LEFT JOIN ON clause so players whose contract overlaps
-        # the selected date range remain visible even when zero sessions started in that range.
-        report_query = """
-            SELECT
-                p.player_id,
-                p.name AS player_name,
-                p.position,
-                COUNT(ts.session_id) AS eligible_sessions,
-                COALESCE(SUM(CASE WHEN a.attendance_status = 'Present' THEN 1 ELSE 0 END), 0) AS present_count,
-                COALESCE(SUM(CASE WHEN a.attendance_status = 'Late' THEN 1 ELSE 0 END), 0) AS late_count,
-                COALESCE(SUM(CASE WHEN a.attendance_status = 'Absent' THEN 1 ELSE 0 END), 0) AS absent_count
-            FROM PLAYER AS p
-            JOIN CONTRACT AS c
-                ON c.player_id = p.player_id
-            LEFT JOIN TRAINING_SESSION AS ts
-                ON ts.club_id = c.club_id
-               AND ts.session_date >= c.start_date
-               AND ts.session_date <= c.end_date
-               AND TIMESTAMP(ts.session_date, ts.start_time) <= NOW()
-               AND (%s IS NULL OR ts.session_date >= %s)
-               AND (%s IS NULL OR ts.session_date <= %s)
-            LEFT JOIN ATTENDS AS a
-                ON a.player_id = p.player_id
-               AND a.session_id = ts.session_id
-            WHERE c.club_id = %s
-              AND (%s IS NULL OR c.end_date >= %s)
-              AND (%s IS NULL OR c.start_date <= %s)
-            GROUP BY p.player_id, p.name, p.position
-            ORDER BY p.name ASC
-        """
-        raw_rows = fetch_all(
-            report_query,
-            (
-                start_date, start_date,
-                end_date, end_date,
-                club_id,
-                start_date, start_date,
-                end_date, end_date,
-            ),
+    try:
+        start_date = date.fromisoformat(start_raw) if start_raw else None
+        end_date = date.fromisoformat(end_raw) if end_raw else None
+    except ValueError:
+        flash("Invalid date format. Please use YYYY-MM-DD.", "danger")
+        return render_template(
+            "training_report.html", report_rows=[], start_date=start_raw, end_date=end_raw
         )
 
-        for row in raw_rows:
-            eligible = int(row["eligible_sessions"])
-            present = int(row["present_count"])
-            late = int(row["late_count"])
-            absent = int(row["absent_count"])
-            marked = present + late + absent
-            attended = present + late
-            unmarked = eligible - marked
-            if marked > 0:
-                percentage_display = f"{(100 * attended / marked):.2f}%"
-            else:
-                percentage_display = "N/A"
+    if start_date and end_date and start_date > end_date:
+        flash("Start date cannot be after end date.", "danger")
+        return render_template(
+            "training_report.html", report_rows=[], start_date=start_raw, end_date=end_raw
+        )
 
-            report_rows.append(
-                {
-                    "player_id": row["player_id"],
-                    "player_name": row["player_name"],
-                    "position": row["position"],
-                    "eligible_sessions": eligible,
-                    "marked_sessions": marked,
-                    "present_count": present,
-                    "late_count": late,
-                    "absent_count": absent,
-                    "unmarked_count": unmarked,
-                    "percentage_display": percentage_display,
-                }
-            )
+    # Count ts.session_id (not COUNT(*)) so players with 0 started sessions show 0.
+    # Keep session date filters in the LEFT JOIN ON clause so players whose contract overlaps
+    # the selected date range remain visible even when zero sessions started in that range.
+    report_query = """
+        SELECT
+            p.player_id,
+            p.name AS player_name,
+            p.position,
+            COUNT(ts.session_id) AS eligible_sessions,
+            COALESCE(SUM(CASE WHEN a.attendance_status = 'Present' THEN 1 ELSE 0 END), 0) AS present_count,
+            COALESCE(SUM(CASE WHEN a.attendance_status = 'Late' THEN 1 ELSE 0 END), 0) AS late_count,
+            COALESCE(SUM(CASE WHEN a.attendance_status = 'Absent' THEN 1 ELSE 0 END), 0) AS absent_count
+        FROM PLAYER AS p
+        JOIN CONTRACT AS c
+            ON c.player_id = p.player_id
+        LEFT JOIN TRAINING_SESSION AS ts
+            ON ts.club_id = c.club_id
+           AND ts.session_date >= c.start_date
+           AND ts.session_date <= c.end_date
+           AND TIMESTAMP(ts.session_date, ts.start_time) <= NOW()
+           AND (%s IS NULL OR ts.session_date >= %s)
+           AND (%s IS NULL OR ts.session_date <= %s)
+        LEFT JOIN ATTENDS AS a
+            ON a.player_id = p.player_id
+           AND a.session_id = ts.session_id
+        WHERE c.club_id = %s
+          AND (%s IS NULL OR c.end_date >= %s)
+          AND (%s IS NULL OR c.start_date <= %s)
+        GROUP BY p.player_id, p.name, p.position
+        ORDER BY p.name ASC
+    """
+    rows = fetch_all(
+        report_query,
+        (
+            start_date, start_date,
+            end_date, end_date,
+            club_id,
+            start_date, start_date,
+            end_date, end_date,
+        ),
+    )
+
+    # Only marked sessions belong in the denominator. Late counts as attended.
+    for row in rows:
+        attended = row["present_count"] + row["late_count"]
+        marked = attended + row["absent_count"]
+        row["marked_sessions"] = marked
+        row["unmarked_count"] = row["eligible_sessions"] - marked
+        if marked == 0:
+            row["percentage_display"] = "N/A"
+        else:
+            row["percentage_display"] = f"{100 * attended / marked:.2f}%"
 
     return render_template(
         "training_report.html",
-        report_rows=report_rows,
+        report_rows=rows,
         start_date=start_raw,
         end_date=end_raw,
     )

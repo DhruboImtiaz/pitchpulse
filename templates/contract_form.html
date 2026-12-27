@@ -58,13 +58,13 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for c in club_contracts %}
+                        {% for contract in club_contracts %}
                             <tr>
-                                <td>#{{ c.contract_id }}</td>
-                                <td>{{ c.start_date }} to {{ c.end_date }}</td>
-                                <td>#{{ c.jersey_no }}</td>
-                                <td class="text-end">${{ c.monthly_salary | format_money }}</td>
-                                <td>{{ c.status }}</td>
+                                <td>#{{ contract.contract_id }}</td>
+                                <td>{{ contract.start_date }} to {{ contract.end_date }}</td>
+                                <td>#{{ contract.jersey_no }}</td>
+                                <td class="text-end">${{ contract.monthly_salary | format_money }}</td>
+                                <td>{{ contract.status }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>

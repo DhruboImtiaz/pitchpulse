@@ -1,6 +1,5 @@
 """Feature 1: Club-only Players, Contracts, and Salary Payments routes."""
 
-import calendar
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
@@ -59,6 +58,54 @@ def validate_contract_fields(start_raw, end_raw, salary_raw, jersey_raw):
         "jersey_no": jersey_no,
     }
     return parsed, None
+
+
+def insert_contract(cursor, club_id, player_id, terms):
+    """Use the caller's transaction for both first and subsequent contracts."""
+    cursor.execute(
+        """
+        INSERT INTO CONTRACT (
+            start_date, end_date, monthly_salary, jersey_no, status, player_id, club_id
+        )
+        VALUES (%s, %s, %s, %s, 'Active', %s, %s)
+        """,
+        (
+            terms["start_date"],
+            terms["end_date"],
+            terms["monthly_salary"],
+            terms["jersey_no"],
+            player_id,
+            club_id,
+        ),
+    )
+
+
+def jersey_in_use(cursor, club_id, jersey_no, start, end, exclude_id=None):
+    """A jersey can be reused after the last contract's final day."""
+    query = """
+        SELECT contract_id
+        FROM CONTRACT
+        WHERE club_id = %s AND jersey_no = %s
+          AND start_date <= %s AND end_date >= %s
+          AND (%s IS NULL OR contract_id <> %s)
+        LIMIT 1
+    """
+    cursor.execute(query, (club_id, jersey_no, end, start, exclude_id, exclude_id))
+    return cursor.fetchone() is not None
+
+
+def player_has_contract(cursor, player_id, start, end, exclude_id=None):
+    """Check all clubs. On renewal, ignore the contract being extended."""
+    query = """
+        SELECT contract_id
+        FROM CONTRACT
+        WHERE player_id = %s
+          AND start_date <= %s AND end_date >= %s
+          AND (%s IS NULL OR contract_id <> %s)
+        LIMIT 1
+    """
+    cursor.execute(query, (player_id, end, start, exclude_id, exclude_id))
+    return cursor.fetchone() is not None
 
 
 def get_owned_contract(contract_id, club_id):
@@ -241,14 +288,14 @@ def register_player():
         return render_template("register_player.html", form_data=form_data, positions=VALID_POSITIONS)
 
     # Validate initial contract fields
-    contract_vals, contract_err = validate_contract_fields(
+    terms, form_error = validate_contract_fields(
         form_data["start_date"],
         form_data["end_date"],
         form_data["monthly_salary"],
         form_data["jersey_no"],
     )
-    if contract_err is not None:
-        flash(contract_err, "danger")
+    if form_error is not None:
+        flash(form_error, "danger")
         return render_template("register_player.html", form_data=form_data, positions=VALID_POSITIONS)
 
     # Save PLAYER and CONTRACT atomically so a failed contract never leaves an unlinked player
@@ -261,23 +308,13 @@ def register_player():
         cursor.execute("SELECT club_id FROM CLUB WHERE club_id = %s FOR UPDATE", (club_id,))
         cursor.fetchone()
 
-        jersey_conflict_query = """
-            SELECT contract_id
-            FROM CONTRACT
-            WHERE club_id = %s
-              AND jersey_no = %s
-              AND start_date <= %s
-              AND end_date >= %s
-            LIMIT 1
-        """
-        cursor.execute(
-            jersey_conflict_query,
-            (club_id, contract_vals["jersey_no"], contract_vals["end_date"], contract_vals["start_date"]),
-        )
-        if cursor.fetchone() is not None:
+        if jersey_in_use(
+            cursor, club_id, terms["jersey_no"],
+            terms["start_date"], terms["end_date"]
+        ):
             connection.rollback()
             flash(
-                f"Jersey number #{contract_vals['jersey_no']} is already assigned at your club "
+                f"Jersey number #{terms['jersey_no']} is already assigned at your club "
                 "during those dates.",
                 "danger",
             )
@@ -289,22 +326,7 @@ def register_player():
         )
         new_player_id = cursor.lastrowid
 
-        cursor.execute(
-            """
-            INSERT INTO CONTRACT (
-                start_date, end_date, monthly_salary, jersey_no, status, player_id, club_id
-            )
-            VALUES (%s, %s, %s, %s, 'Active', %s, %s)
-            """,
-            (
-                contract_vals["start_date"],
-                contract_vals["end_date"],
-                contract_vals["monthly_salary"],
-                contract_vals["jersey_no"],
-                new_player_id,
-                club_id,
-            ),
-        )
+        insert_contract(cursor, club_id, new_player_id, terms)
         connection.commit()
     except mysql.connector.Error:
         connection.rollback()
@@ -314,7 +336,7 @@ def register_player():
         cursor.close()
         connection.close()
 
-    flash(f"Player '{form_data['name']}' registered with jersey #{contract_vals['jersey_no']}.", "success")
+    flash(f"Player '{form_data['name']}' registered with jersey #{terms['jersey_no']}.", "success")
     return redirect(url_for("players.players_list"))
 
 
@@ -453,14 +475,14 @@ def create_subsequent_contract(player_id):
         "jersey_no": request.form.get("jersey_no", "").strip(),
     }
 
-    contract_vals, contract_err = validate_contract_fields(
+    terms, form_error = validate_contract_fields(
         form_data["start_date"],
         form_data["end_date"],
         form_data["monthly_salary"],
         form_data["jersey_no"],
     )
-    if contract_err is not None:
-        flash(contract_err, "danger")
+    if form_error is not None:
+        flash(form_error, "danger")
         return render_template(
             "contract_form.html",
             player=player,
@@ -489,19 +511,7 @@ def create_subsequent_contract(player_id):
             message = "You can only create a subsequent contract for players linked to your club."
             return render_template("error.html", code=403, message=message), 403
 
-        # Inclusive overlap check across ALL clubs (do not expose other club's private details)
-        cursor.execute(
-            """
-            SELECT contract_id
-            FROM CONTRACT
-            WHERE player_id = %s
-              AND start_date <= %s
-              AND end_date >= %s
-            LIMIT 1
-            """,
-            (player_id, contract_vals["end_date"], contract_vals["start_date"]),
-        )
-        if cursor.fetchone() is not None:
+        if player_has_contract(cursor, player_id, terms["start_date"], terms["end_date"]):
             connection.rollback()
             flash("This player already has a contract overlapping the selected dates.", "danger")
             return render_template(
@@ -511,23 +521,13 @@ def create_subsequent_contract(player_id):
                 form_data=form_data,
             )
 
-        # Jersey number overlap check at THIS club
-        cursor.execute(
-            """
-            SELECT contract_id
-            FROM CONTRACT
-            WHERE club_id = %s
-              AND jersey_no = %s
-              AND start_date <= %s
-              AND end_date >= %s
-            LIMIT 1
-            """,
-            (club_id, contract_vals["jersey_no"], contract_vals["end_date"], contract_vals["start_date"]),
-        )
-        if cursor.fetchone() is not None:
+        if jersey_in_use(
+            cursor, club_id, terms["jersey_no"],
+            terms["start_date"], terms["end_date"]
+        ):
             connection.rollback()
             flash(
-                f"Jersey number #{contract_vals['jersey_no']} is already assigned at your club "
+                f"Jersey number #{terms['jersey_no']} is already assigned at your club "
                 "during those dates.",
                 "danger",
             )
@@ -538,22 +538,7 @@ def create_subsequent_contract(player_id):
                 form_data=form_data,
             )
 
-        cursor.execute(
-            """
-            INSERT INTO CONTRACT (
-                start_date, end_date, monthly_salary, jersey_no, status, player_id, club_id
-            )
-            VALUES (%s, %s, %s, %s, 'Active', %s, %s)
-            """,
-            (
-                contract_vals["start_date"],
-                contract_vals["end_date"],
-                contract_vals["monthly_salary"],
-                contract_vals["jersey_no"],
-                player_id,
-                club_id,
-            ),
-        )
+        insert_contract(cursor, club_id, player_id, terms)
         connection.commit()
     except mysql.connector.Error:
         connection.rollback()
@@ -584,9 +569,9 @@ def renew_contract(contract_id):
         return access_error
 
     club_id = session["user_id"]
-    contract, err_response = get_owned_contract(contract_id, club_id)
-    if err_response is not None:
-        return err_response
+    contract, error_response = get_owned_contract(contract_id, club_id)
+    if error_response is not None:
+        return error_response
 
     if contract["display_state"] != "Active":
         flash(
@@ -633,6 +618,7 @@ def renew_contract(contract_id):
             SELECT contract_id, start_date, end_date, jersey_no, status, player_id, club_id
             FROM CONTRACT
             WHERE contract_id = %s AND club_id = %s
+            FOR UPDATE
             """,
             (contract_id, club_id),
         )
@@ -653,39 +639,12 @@ def renew_contract(contract_id):
             flash("New end date must be later than the existing end date.", "danger")
             return render_template("renew_contract.html", contract=contract, new_end_date=new_end_raw)
 
-        # Check overlap against OTHER contracts for this player (across all clubs)
-        cursor.execute(
-            """
-            SELECT contract_id
-            FROM CONTRACT
-            WHERE player_id = %s
-              AND contract_id <> %s
-              AND start_date <= %s
-              AND end_date >= %s
-            LIMIT 1
-            """,
-            (locked["player_id"], contract_id, new_end_date, locked["start_date"]),
-        )
-        if cursor.fetchone() is not None:
+        if player_has_contract(cursor, locked["player_id"], locked["start_date"], new_end_date, contract_id):
             connection.rollback()
             flash("Cannot extend contract because the new period overlaps another contract for this player.", "danger")
             return render_template("renew_contract.html", contract=contract, new_end_date=new_end_raw)
 
-        # Check overlap against OTHER contracts using the same jersey at this club
-        cursor.execute(
-            """
-            SELECT contract_id
-            FROM CONTRACT
-            WHERE club_id = %s
-              AND jersey_no = %s
-              AND contract_id <> %s
-              AND start_date <= %s
-              AND end_date >= %s
-            LIMIT 1
-            """,
-            (club_id, locked["jersey_no"], contract_id, new_end_date, locked["start_date"]),
-        )
-        if cursor.fetchone() is not None:
+        if jersey_in_use(cursor, club_id, locked["jersey_no"], locked["start_date"], new_end_date, contract_id):
             connection.rollback()
             flash(
                 f"Cannot extend contract because jersey #{locked['jersey_no']} is reserved by "
@@ -727,9 +686,9 @@ def end_contract(contract_id):
         return redirect(url_for("players.list_contracts"))
 
     club_id = session["user_id"]
-    contract, err_response = get_owned_contract(contract_id, club_id)
-    if err_response is not None:
-        return err_response
+    contract, error_response = get_owned_contract(contract_id, club_id)
+    if error_response is not None:
+        return error_response
 
     state = contract["display_state"]
     if state == "Ended":
@@ -771,6 +730,42 @@ def end_contract(contract_id):
 # 7. Salary Payments History & Recording
 # ------------------------------------------------------------
 
+def record_payment(contract, entered_month, today):
+    """Save one monthly payment and return an error message if it fails."""
+    if contract["start_date"] > today:
+        return "Cannot record salary payments before the contract start date."
+
+    # Compare calendar months, so a player who joined mid-month is eligible.
+    try:
+        month = date.fromisoformat(entered_month + "-01")
+    except ValueError:
+        return "Please choose a valid salary month (YYYY-MM)."
+
+    if month.strftime("%Y-%m") != entered_month:
+        return "Please choose a valid salary month (YYYY-MM)."
+    if month > today.replace(day=1):
+        return "Cannot record a salary payment for a future month."
+    first_month = contract["start_date"].replace(day=1)
+    last_month = contract["end_date"].replace(day=1)
+    if not first_month <= month <= last_month:
+        return "The selected month does not fall within this contract's covered period."
+
+    amount = contract["monthly_salary"]
+    query = """
+        INSERT INTO SALARY_PAYMENT (contract_id, salary_month, amount, paid_on)
+        VALUES (%s, %s, %s, %s)
+    """
+    try:
+        execute_write(query, (contract["contract_id"], month, amount, today))
+    except mysql.connector.IntegrityError as error:
+        if error.errno == 1062:
+            return f"A salary payment for {month:%B %Y} has already been recorded."
+        return "Could not record salary payment due to a database constraint."
+
+    flash(f"Salary payment of ${amount:.2f} recorded for {month:%B %Y}.", "success")
+    return None
+
+
 @players_bp.route("/club/contracts/<int:contract_id>/payments", methods=["GET", "POST"])
 def contract_payments(contract_id):
     """View salary payment history and record monthly payments for an owned contract."""
@@ -779,9 +774,9 @@ def contract_payments(contract_id):
         return access_error
 
     club_id = session["user_id"]
-    contract, err_response = get_owned_contract(contract_id, club_id)
-    if err_response is not None:
-        return err_response
+    contract, error_response = get_owned_contract(contract_id, club_id)
+    if error_response is not None:
+        return error_response
 
     entered_month = date.today().strftime("%Y-%m")
 
@@ -793,68 +788,12 @@ def contract_payments(contract_id):
         entered_month = request.form.get("salary_month", "").strip()
         today = date.today()
 
-        # Re-read the authoritative contract rate and dates from MySQL (never trust form amounts)
-        fresh_contract = fetch_one(
-            """
-            SELECT contract_id, start_date, end_date, monthly_salary, club_id
-            FROM CONTRACT
-            WHERE contract_id = %s AND club_id = %s
-            """,
-            (contract_id, club_id),
-        )
-        if fresh_contract is None:
-            return render_template("error.html", code=404, message="Contract not found."), 404
-
-        if fresh_contract["start_date"] > today:
-            flash("Cannot record salary payments before the contract start date.", "danger")
+        # get_owned_contract() already read the agreed rate from MySQL on this POST.
+        error = record_payment(contract, entered_month, today)
+        if error:
+            flash(error, "danger")
         else:
-            # Parse HTML month input (YYYY-MM) and convert to the 1st of that month
-            month_start = None
-            month_end = None
-            parts = entered_month.split("-")
-            if len(parts) == 2 and len(parts[0]) == 4 and len(parts[1]) == 2:
-                try:
-                    year_num = int(parts[0])
-                    month_num = int(parts[1])
-                    month_start = date(year_num, month_num, 1)
-                    last_day = calendar.monthrange(year_num, month_num)[1]
-                    month_end = date(year_num, month_num, last_day)
-                except ValueError:
-                    month_start = None
-
-            if month_start is None:
-                flash("Please choose a valid salary month (YYYY-MM).", "danger")
-            elif month_start > today.replace(day=1):
-                flash("Cannot record a salary payment for a future month.", "danger")
-            elif not (month_start <= fresh_contract["end_date"] and month_end >= fresh_contract["start_date"]):
-                flash(
-                    "The selected month does not fall within this contract's covered period "
-                    f"({fresh_contract['start_date']} to {fresh_contract['end_date']}).",
-                    "danger",
-                )
-            else:
-                agreed_amount = Decimal(str(fresh_contract["monthly_salary"]))
-                try:
-                    execute_write(
-                        """
-                        INSERT INTO SALARY_PAYMENT (contract_id, salary_month, amount, paid_on)
-                        VALUES (%s, %s, %s, %s)
-                        """,
-                        (contract_id, month_start, agreed_amount, today),
-                    )
-                    flash(
-                        f"Salary payment of ${agreed_amount:.2f} recorded for {month_start.strftime('%B %Y')}.",
-                        "success",
-                    )
-                    return redirect(url_for("players.contract_payments", contract_id=contract_id))
-                except mysql.connector.IntegrityError as error:
-                    if error.errno == 1062:
-                        flash(
-                            f"A salary payment for {month_start.strftime('%B %Y')} has already been recorded.",
-                            "warning",
-                        )
-                    else:
-                        flash("Could not record salary payment due to a database constraint.", "danger")
+            return redirect(url_for("players.contract_payments", contract_id=contract_id))
 
     payments = fetch_all(
         """

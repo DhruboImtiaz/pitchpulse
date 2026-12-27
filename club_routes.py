@@ -43,78 +43,6 @@ def get_club_upcoming_matches(club_id):
     return fetch_all(query, (club_id, club_id))
 
 
-def handle_match_decision(match_id, new_status):
-    """Accept or reject an incoming pending match request for the logged-in away club."""
-    access_error = check_access("club")
-    if access_error:
-        return access_error
-
-    if not is_valid_csrf():
-        flash("Invalid form submission.", "danger")
-        return redirect(url_for("club.match_requests"))
-
-    club_id = session["user_id"]
-    match_query = """
-        SELECT
-            match_id,
-            away_club_id,
-            request_status,
-            (TIMESTAMP(match_date, kickoff_time) > NOW()) AS is_future
-        FROM `MATCH`
-        WHERE match_id = %s
-    """
-    match = fetch_one(match_query, (match_id,))
-
-    if match is None:
-        flash("Match request not found.", "danger")
-        return redirect(url_for("club.match_requests"))
-
-    if match["away_club_id"] != club_id:
-        message = "Only the receiving club can respond to this match request."
-        return render_template("error.html", code=403, message=message), 403
-
-    if match["request_status"] != "Pending":
-        flash("This match request has already been processed.", "warning")
-        return redirect(url_for("club.match_requests"))
-
-    if new_status == "Accepted" and not match["is_future"]:
-        flash("Cannot accept an expired match request whose kickoff time has passed.", "danger")
-        return redirect(url_for("club.match_requests"))
-
-    try:
-        if new_status == "Accepted":
-            update_query = """
-                UPDATE `MATCH`
-                SET request_status = 'Accepted'
-                WHERE match_id = %s
-                  AND away_club_id = %s
-                  AND request_status = 'Pending'
-                  AND TIMESTAMP(match_date, kickoff_time) > NOW()
-            """
-            updated = execute_write(update_query, (match_id, club_id))
-            if updated == 1:
-                flash("Match request accepted! The fixture is now confirmed.", "success")
-            else:
-                flash("Match request could not be accepted.", "warning")
-        else:
-            update_query = """
-                UPDATE `MATCH`
-                SET request_status = 'Rejected'
-                WHERE match_id = %s
-                  AND away_club_id = %s
-                  AND request_status = 'Pending'
-            """
-            updated = execute_write(update_query, (match_id, club_id))
-            if updated == 1:
-                flash("Match request rejected.", "info")
-            else:
-                flash("Match request could not be rejected.", "warning")
-    except mysql.connector.Error:
-        flash("Database error while updating match request.", "danger")
-
-    return redirect(url_for("club.match_requests"))
-
-
 @club_bp.route("/club/dashboard")
 def club_dashboard():
     """Display summary statistics and upcoming matches for the logged-in club."""
@@ -175,6 +103,87 @@ def club_dashboard():
     )
 
 
+# Feature 4 — Create a request, respond to it, then record a result.
+
+def validate_match(form_data, home_club_id):
+    """Return the typed values for a new match, or the first form error."""
+    # 1. Validate opponent club
+    try:
+        away_club_id = int(form_data["away_club_id"])
+    except ValueError:
+        return None, "Please select a valid opponent club."
+
+    if away_club_id == home_club_id:
+        return None, "A club cannot create a match against itself."
+
+    if fetch_one("SELECT club_id FROM CLUB WHERE club_id = %s", (away_club_id,)) is None:
+        return None, "The selected opponent club does not exist."
+
+    # 2. Validate match date and kickoff time (must be in the future)
+    try:
+        match_date = date.fromisoformat(form_data["match_date"])
+        kickoff_time = time.fromisoformat(form_data["kickoff_time"])
+    except ValueError:
+        return None, "Please provide a valid match date and kickoff time."
+
+    if kickoff_time.tzinfo is not None:
+        return None, "Use a local kickoff time."
+
+    if datetime.combine(match_date, kickoff_time) <= datetime.now():
+        return None, "Match date and kickoff time must be in the future."
+
+    # 3. Validate venue (VARCHAR(150))
+    venue = form_data["venue"]
+    if not venue or len(venue) > 150:
+        return None, "Venue is required and must be 150 characters or fewer."
+
+    # 4. Validate ticket price against DECIMAL(10, 2) range and precision
+    try:
+        ticket_price = Decimal(form_data["ticket_price"])
+    except InvalidOperation:
+        return None, "Please enter a valid ticket price."
+
+    if not ticket_price.is_finite() or ticket_price < Decimal("0.00"):
+        return None, "Ticket price cannot be negative."
+
+    if ticket_price > MAX_TICKET_PRICE:
+        return None, f"Ticket price cannot exceed {MAX_TICKET_PRICE}."
+
+    if ticket_price.as_tuple().exponent < -2:
+        return None, "Ticket price can have at most 2 decimal places."
+
+    # 5. Validate stadium capacity against INT UNSIGNED range (1 .. 4294967295)
+    try:
+        capacity = int(form_data["capacity"])
+    except ValueError:
+        return None, "Please enter a valid whole number for stadium capacity."
+
+    if capacity <= 0 or capacity > MAX_INT_UNSIGNED:
+        return None, f"Stadium capacity must be between 1 and {MAX_INT_UNSIGNED}."
+
+    # 6. Prevent identical duplicate Pending or Accepted match requests
+    duplicate_query = """
+        SELECT match_id
+        FROM `MATCH`
+        WHERE home_club_id = %s
+          AND away_club_id = %s
+          AND match_date = %s
+          AND kickoff_time = %s
+          AND request_status IN ('Pending', 'Accepted')
+        LIMIT 1
+    """
+    existing = fetch_one(duplicate_query, (home_club_id, away_club_id, match_date, kickoff_time))
+    if existing is not None:
+        return None, (
+            "An identical Pending or Accepted match request already exists "
+            "for this opponent, date, and kickoff time."
+        )
+
+    # Values are in the same order as the placeholders in the INSERT.
+    values = (match_date, kickoff_time, venue, ticket_price, capacity, home_club_id, away_club_id)
+    return values, None
+
+
 @club_bp.route("/club/matches/create", methods=["GET", "POST"])
 def create_match():
     """Allow the logged-in club (home club) to send a new match request."""
@@ -212,85 +221,9 @@ def create_match():
         "capacity": request.form.get("capacity", "").strip(),
     }
 
-    # 1. Validate opponent club
-    try:
-        away_club_id = int(form_data["away_club_id"])
-    except ValueError:
-        flash("Please select a valid opponent club.", "danger")
-        return render_template("create_match.html", opponents=opponents, form_data=form_data)
-
-    if away_club_id == home_club_id:
-        flash("A club cannot create a match against itself.", "danger")
-        return render_template("create_match.html", opponents=opponents, form_data=form_data)
-
-    if fetch_one("SELECT club_id FROM CLUB WHERE club_id = %s", (away_club_id,)) is None:
-        flash("The selected opponent club does not exist.", "danger")
-        return render_template("create_match.html", opponents=opponents, form_data=form_data)
-
-    # 2. Validate match date and kickoff time (must be in the future)
-    try:
-        match_date_obj = date.fromisoformat(form_data["match_date"])
-        kickoff_time_obj = time.fromisoformat(form_data["kickoff_time"])
-    except ValueError:
-        flash("Please provide a valid match date and kickoff time.", "danger")
-        return render_template("create_match.html", opponents=opponents, form_data=form_data)
-
-    if datetime.combine(match_date_obj, kickoff_time_obj) <= datetime.now():
-        flash("Match date and kickoff time must be in the future.", "danger")
-        return render_template("create_match.html", opponents=opponents, form_data=form_data)
-
-    # 3. Validate venue (VARCHAR(150))
-    venue = form_data["venue"]
-    if not venue or len(venue) > 150:
-        flash("Venue is required and must be 150 characters or fewer.", "danger")
-        return render_template("create_match.html", opponents=opponents, form_data=form_data)
-
-    # 4. Validate ticket price against DECIMAL(10, 2) range and precision
-    try:
-        ticket_price = Decimal(form_data["ticket_price"])
-    except InvalidOperation:
-        flash("Please enter a valid ticket price.", "danger")
-        return render_template("create_match.html", opponents=opponents, form_data=form_data)
-
-    if not ticket_price.is_finite() or ticket_price < Decimal("0.00"):
-        flash("Ticket price cannot be negative.", "danger")
-        return render_template("create_match.html", opponents=opponents, form_data=form_data)
-
-    if ticket_price > MAX_TICKET_PRICE:
-        flash(f"Ticket price cannot exceed {MAX_TICKET_PRICE}.", "danger")
-        return render_template("create_match.html", opponents=opponents, form_data=form_data)
-
-    if ticket_price.as_tuple().exponent < -2:
-        flash("Ticket price can have at most 2 decimal places.", "danger")
-        return render_template("create_match.html", opponents=opponents, form_data=form_data)
-
-    # 5. Validate stadium capacity against INT UNSIGNED range (1 .. 4294967295)
-    try:
-        capacity = int(form_data["capacity"])
-    except ValueError:
-        flash("Please enter a valid whole number for stadium capacity.", "danger")
-        return render_template("create_match.html", opponents=opponents, form_data=form_data)
-
-    if capacity <= 0 or capacity > MAX_INT_UNSIGNED:
-        flash(f"Stadium capacity must be between 1 and {MAX_INT_UNSIGNED}.", "danger")
-        return render_template("create_match.html", opponents=opponents, form_data=form_data)
-
-    # 6. Prevent identical duplicate Pending or Accepted match requests
-    duplicate_query = """
-        SELECT match_id
-        FROM `MATCH`
-        WHERE home_club_id = %s
-          AND away_club_id = %s
-          AND match_date = %s
-          AND kickoff_time = %s
-          AND request_status IN ('Pending', 'Accepted')
-    """
-    existing = fetch_one(duplicate_query, (home_club_id, away_club_id, match_date_obj, kickoff_time_obj))
-    if existing is not None:
-        flash(
-            "An identical Pending or Accepted match request already exists for this opponent, date, and kickoff time.",
-            "danger",
-        )
+    values, error = validate_match(form_data, home_club_id)
+    if error:
+        flash(error, "danger")
         return render_template("create_match.html", opponents=opponents, form_data=form_data)
 
     insert_query = """
@@ -301,10 +234,7 @@ def create_match():
         VALUES (%s, %s, %s, 'Pending', %s, %s, %s, %s)
     """
     try:
-        execute_write(
-            insert_query,
-            (match_date_obj, kickoff_time_obj, venue, ticket_price, capacity, home_club_id, away_club_id),
-        )
+        execute_write(insert_query, values)
     except mysql.connector.Error:
         flash("Could not create match request due to a database validation error.", "danger")
         return render_template("create_match.html", opponents=opponents, form_data=form_data)
@@ -322,6 +252,7 @@ def match_requests():
 
     club_id = session["user_id"]
 
+    # A single match is incoming for the away club and outgoing for the home club.
     incoming_query = """
         SELECT
             m.match_id,
@@ -362,6 +293,67 @@ def match_requests():
         incoming_requests=incoming_requests,
         outgoing_requests=outgoing_requests,
     )
+
+
+def handle_match_decision(match_id, new_status):
+    """Accept or reject an incoming pending match request for the logged-in away club."""
+    access_error = check_access("club")
+    if access_error:
+        return access_error
+
+    if not is_valid_csrf():
+        flash("Invalid form submission.", "danger")
+        return redirect(url_for("club.match_requests"))
+
+    club_id = session["user_id"]
+    match_query = """
+        SELECT
+            match_id,
+            away_club_id,
+            request_status,
+            (TIMESTAMP(match_date, kickoff_time) > NOW()) AS is_future
+        FROM `MATCH`
+        WHERE match_id = %s
+    """
+    match = fetch_one(match_query, (match_id,))
+
+    if match is None:
+        flash("Match request not found.", "danger")
+        return redirect(url_for("club.match_requests"))
+
+    if match["away_club_id"] != club_id:
+        message = "Only the receiving club can respond to this match request."
+        return render_template("error.html", code=403, message=message), 403
+
+    if match["request_status"] != "Pending":
+        flash("This match request has already been processed.", "warning")
+        return redirect(url_for("club.match_requests"))
+
+    if new_status == "Accepted" and not match["is_future"]:
+        flash("Cannot accept an expired match request whose kickoff time has passed.", "danger")
+        return redirect(url_for("club.match_requests"))
+
+    # Recheck ownership and status at write time in case another tab responded.
+    update_query = """
+        UPDATE `MATCH`
+        SET request_status = %s
+        WHERE match_id = %s
+          AND away_club_id = %s
+          AND request_status = 'Pending'
+          AND (%s = 'Rejected' OR TIMESTAMP(match_date, kickoff_time) > NOW())
+    """
+    try:
+        updated = execute_write(update_query, (new_status, match_id, club_id, new_status))
+        if updated == 0:
+            flash("Match request could not be updated.", "warning")
+        elif new_status == "Accepted":
+            flash("Match request accepted! The fixture is now confirmed.", "success")
+        else:
+            flash("Match request rejected.", "info")
+    except mysql.connector.Error:
+        flash("Database error while updating match request.", "danger")
+
+    return redirect(url_for("club.match_requests"))
 
 
 @club_bp.route("/club/requests/<int:match_id>/accept", methods=["POST"])
@@ -484,6 +476,7 @@ def record_result(match_id):
         flash("You cannot record a result before the scheduled kickoff time.", "danger")
         return redirect(url_for("club.club_matches"))
 
+    # A 0-0 draw is a recorded result, so test explicitly for missing scores.
     if match["home_score"] is not None or match["away_score"] is not None:
         flash("The result for this match has already been recorded.", "warning")
         return redirect(url_for("club.club_matches"))
@@ -534,6 +527,8 @@ def record_result(match_id):
     return redirect(url_for("club.club_matches"))
 
 
+# Feature 8 — Home club sales report
+
 @club_bp.route("/club/ticket-sales")
 def ticket_sales():
     """Display ticket sales and active revenue summary for the club's accepted home matches."""
@@ -573,7 +568,7 @@ def ticket_sales():
     grand_total_revenue = Decimal("0.00")
     for row in sales_rows:
         grand_total_booked += int(row["booked_tickets"])
-        grand_total_revenue += Decimal(str(row["total_revenue"]))
+        grand_total_revenue += row["total_revenue"]
 
     return render_template(
         "ticket_sales.html",

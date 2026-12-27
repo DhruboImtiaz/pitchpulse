@@ -3,6 +3,8 @@
 ## 1. Project Overview
 PitchPulse is an undergraduate Database Management Systems (DBMS) course project built with **Python**, **Flask**, and **MySQL 8.0.16+** using raw, parameterized SQL queries (no ORM). Everything runs locally on `127.0.0.1:5000` with locally bundled Bootstrap 5 assets (no internet connection required).
 
+For a short walkthrough, see [One match, three features](MATCH_FLOW.md). It traces a match request, a follow and a booking from HTML through Flask to MySQL.
+
 ## 2. Implemented Features (Milestones 1 & 2)
 - **Authentication (Club & Fan roles):** Role-based login against separate `CLUB` and `FAN` tables, Werkzeug password hashing, Flask session auth, server-side ownership checks, and CSRF protection on all `POST` forms.
 - **Feature 1 — Player Contracts and Salary Payments (Club only):**
@@ -102,6 +104,8 @@ python tests/test_pitchpulse.py
   ```
 
 ## 10. Demonstration Login Credentials
+
+The fixture and training dates below are relative to the day you ran the seed script. For a new demo, you can schedule a fresh match without resetting the database.
 All demo accounts use password **`password123`**:
 - **Clubs:** `barcelona@example.com` (rich Milestone 1 + 2 data: expiring/active/ended/scheduled contracts, payments, 5 past sessions including 1 unmarked + 1 future session), `realmadrid@example.com` (3 players, expiring contract, past & future sessions), `liverpool@example.com`, `mancity@example.com`, `arsenal@example.com`, `bayern@example.com`
 - **Fans:** `dhrubo@example.com`, `fan2@example.com`, `fan3@example.com`

@@ -1,7 +1,5 @@
 """Fan routes: Dashboard / Feed (Feature 7), Matches (Feature 4), and Tickets (Feature 8)."""
 
-from decimal import Decimal
-
 from flask import Blueprint, flash, redirect, render_template, request, session, url_for
 import mysql.connector
 
@@ -13,6 +11,76 @@ fan_bp = Blueprint("fan", __name__)
 # Upper bound for TICKET_BOOKING.quantity (INT UNSIGNED)
 MAX_INT_UNSIGNED = 4294967295
 
+
+def get_fan_matches(fan_id=None):
+    """Return upcoming fixtures and results, optionally limited to followed clubs."""
+    # The Matches page passes None. The dashboard passes the logged-in fan's ID.
+    # EXISTS asks a yes/no question, so following both teams still gives one row.
+    # The first placeholder enables the filter. The second identifies the fan.
+    filters = (fan_id, fan_id)
+    upcoming_query = """
+        SELECT
+            m.match_id,
+            m.match_date,
+            m.kickoff_time,
+            m.venue,
+            m.ticket_price,
+            m.capacity,
+            home.name AS home_club_name,
+            away.name AS away_club_name,
+            COALESCE(SUM(tb.quantity), 0) AS booked_tickets,
+            m.capacity - COALESCE(SUM(tb.quantity), 0) AS remaining_tickets
+        FROM `MATCH` AS m
+        JOIN CLUB AS home ON m.home_club_id = home.club_id
+        JOIN CLUB AS away ON m.away_club_id = away.club_id
+        LEFT JOIN TICKET_BOOKING AS tb
+            ON m.match_id = tb.match_id AND tb.status = 'Booked'
+        WHERE m.request_status = 'Accepted'
+          AND TIMESTAMP(m.match_date, m.kickoff_time) > NOW()
+          AND m.home_score IS NULL
+          AND m.away_score IS NULL
+          AND (%s IS NULL OR EXISTS (
+              SELECT 1
+              FROM FOLLOWS AS f
+              WHERE f.fan_id = %s
+                AND (f.club_id = m.home_club_id OR f.club_id = m.away_club_id)
+          ))
+        GROUP BY
+            m.match_id, m.match_date, m.kickoff_time, m.venue,
+            m.ticket_price, m.capacity, home.name, away.name
+        ORDER BY m.match_date ASC, m.kickoff_time ASC
+    """
+    upcoming = fetch_all(upcoming_query, filters)
+
+    results_query = """
+        SELECT
+            m.match_id,
+            m.match_date,
+            m.kickoff_time,
+            m.venue,
+            m.home_score,
+            m.away_score,
+            home.name AS home_club_name,
+            away.name AS away_club_name
+        FROM `MATCH` AS m
+        JOIN CLUB AS home ON m.home_club_id = home.club_id
+        JOIN CLUB AS away ON m.away_club_id = away.club_id
+        WHERE m.request_status = 'Accepted'
+          AND m.home_score IS NOT NULL
+          AND m.away_score IS NOT NULL
+          AND (%s IS NULL OR EXISTS (
+              SELECT 1
+              FROM FOLLOWS AS f
+              WHERE f.fan_id = %s
+                AND (f.club_id = m.home_club_id OR f.club_id = m.away_club_id)
+          ))
+        ORDER BY m.match_date DESC, m.kickoff_time DESC
+    """
+    results = fetch_all(results_query, filters)
+    return upcoming, results
+
+
+# Feature 7 — Following and the personal feed
 
 @fan_bp.route("/fan/dashboard")
 def fan_dashboard():
@@ -38,67 +106,7 @@ def fan_dashboard():
     """
     active_bookings_count = fetch_one(active_bookings_query, (fan_id,))["active_bookings_count"]
 
-    # EXISTS prevents duplicate matches and double-counted bookings when a fan follows both clubs
-    upcoming_feed_query = """
-        SELECT
-            m.match_id,
-            m.match_date,
-            m.kickoff_time,
-            m.venue,
-            m.ticket_price,
-            m.capacity,
-            home.name AS home_club_name,
-            away.name AS away_club_name,
-            COALESCE(SUM(tb.quantity), 0) AS booked_tickets,
-            m.capacity - COALESCE(SUM(tb.quantity), 0) AS remaining_tickets
-        FROM `MATCH` AS m
-        JOIN CLUB AS home ON m.home_club_id = home.club_id
-        JOIN CLUB AS away ON m.away_club_id = away.club_id
-        LEFT JOIN TICKET_BOOKING AS tb
-            ON m.match_id = tb.match_id AND tb.status = 'Booked'
-        WHERE m.request_status = 'Accepted'
-          AND TIMESTAMP(m.match_date, m.kickoff_time) > NOW()
-          AND m.home_score IS NULL
-          AND m.away_score IS NULL
-          AND EXISTS (
-              SELECT 1
-              FROM FOLLOWS AS f
-              WHERE f.fan_id = %s
-                AND (f.club_id = m.home_club_id OR f.club_id = m.away_club_id)
-          )
-        GROUP BY
-            m.match_id, m.match_date, m.kickoff_time, m.venue,
-            m.ticket_price, m.capacity, home.name, away.name
-        ORDER BY m.match_date ASC, m.kickoff_time ASC
-    """
-    upcoming_feed = fetch_all(upcoming_feed_query, (fan_id,))
-
-    results_feed_query = """
-        SELECT
-            m.match_id,
-            m.match_date,
-            m.kickoff_time,
-            m.venue,
-            m.home_score,
-            m.away_score,
-            home.name AS home_club_name,
-            away.name AS away_club_name
-        FROM `MATCH` AS m
-        JOIN CLUB AS home ON m.home_club_id = home.club_id
-        JOIN CLUB AS away ON m.away_club_id = away.club_id
-        WHERE m.request_status = 'Accepted'
-          AND m.home_score IS NOT NULL
-          AND m.away_score IS NOT NULL
-          AND EXISTS (
-              SELECT 1
-              FROM FOLLOWS AS f
-              WHERE f.fan_id = %s
-                AND (f.club_id = m.home_club_id OR f.club_id = m.away_club_id)
-          )
-        ORDER BY m.match_date DESC, m.kickoff_time DESC
-    """
-    results_feed = fetch_all(results_feed_query, (fan_id,))
-
+    upcoming_feed, results_feed = get_fan_matches(fan_id)
     return render_template(
         "fan_dashboard.html",
         followed_count=followed_count,
@@ -119,6 +127,7 @@ def explore_clubs():
     search_text = request.args.get("search", "").strip()
     search_pattern = f"%{search_text}%"
 
+    # MAX is 1 if this fan appears in any of the club's follow rows.
     clubs_query = """
         SELECT
             c.club_id,
@@ -128,11 +137,12 @@ def explore_clubs():
             MAX(CASE WHEN f.fan_id = %s THEN 1 ELSE 0 END) AS is_following
         FROM CLUB AS c
         LEFT JOIN FOLLOWS AS f ON c.club_id = f.club_id
-        WHERE (%s = '' OR c.name LIKE %s OR c.city LIKE %s)
+        WHERE c.name LIKE %s OR c.city LIKE %s
         GROUP BY c.club_id, c.name, c.city
         ORDER BY c.name ASC
     """
-    clubs = fetch_all(clubs_query, (fan_id, search_text, search_pattern, search_pattern))
+    # An empty search produces %% and matches every club.
+    clubs = fetch_all(clubs_query, (fan_id, search_pattern, search_pattern))
     return render_template("explore_clubs.html", clubs=clubs, search_text=search_text)
 
 
@@ -147,6 +157,7 @@ def follow_club(club_id):
         flash("Invalid form submission.", "danger")
         return redirect(url_for("fan.explore_clubs"))
 
+    # The session identifies the fan. The URL identifies the club.
     fan_id = session["user_id"]
     club = fetch_one("SELECT club_id, name FROM CLUB WHERE club_id = %s", (club_id,))
     if club is None:
@@ -215,6 +226,8 @@ def followed_clubs():
     return render_template("followed_clubs.html", clubs=clubs)
 
 
+# Feature 4 — Fixtures visible to all fans
+
 @fan_bp.route("/fan/matches")
 def fan_matches():
     """Display all confirmed upcoming fixtures (with ticket availability) and completed results."""
@@ -222,16 +235,31 @@ def fan_matches():
     if access_error:
         return access_error
 
-    upcoming_query = """
+    upcoming_matches, completed_matches = get_fan_matches()
+    return render_template(
+        "matches.html",
+        upcoming_matches=upcoming_matches,
+        completed_matches=completed_matches,
+    )
+
+
+# Feature 8 — Ticket booking, history and cancellation
+
+def show_booking_form(match_id):
+    """Preview availability. The POST checks it again before saving."""
+    match_query = """
         SELECT
             m.match_id,
             m.match_date,
             m.kickoff_time,
             m.venue,
+            m.request_status,
+            m.home_score,
             m.ticket_price,
             m.capacity,
             home.name AS home_club_name,
             away.name AS away_club_name,
+            (TIMESTAMP(m.match_date, m.kickoff_time) > NOW()) AS is_future,
             COALESCE(SUM(tb.quantity), 0) AS booked_tickets,
             m.capacity - COALESCE(SUM(tb.quantity), 0) AS remaining_tickets
         FROM `MATCH` AS m
@@ -239,42 +267,26 @@ def fan_matches():
         JOIN CLUB AS away ON m.away_club_id = away.club_id
         LEFT JOIN TICKET_BOOKING AS tb
             ON m.match_id = tb.match_id AND tb.status = 'Booked'
-        WHERE m.request_status = 'Accepted'
-          AND TIMESTAMP(m.match_date, m.kickoff_time) > NOW()
-          AND m.home_score IS NULL
-          AND m.away_score IS NULL
+        WHERE m.match_id = %s
         GROUP BY
             m.match_id, m.match_date, m.kickoff_time, m.venue,
-            m.ticket_price, m.capacity, home.name, away.name
-        ORDER BY m.match_date ASC, m.kickoff_time ASC
+            m.request_status, m.home_score, m.ticket_price, m.capacity,
+            home.name, away.name
     """
-    upcoming_matches = fetch_all(upcoming_query)
+    match = fetch_one(match_query, (match_id,))
 
-    completed_query = """
-        SELECT
-            m.match_id,
-            m.match_date,
-            m.kickoff_time,
-            m.venue,
-            m.home_score,
-            m.away_score,
-            home.name AS home_club_name,
-            away.name AS away_club_name
-        FROM `MATCH` AS m
-        JOIN CLUB AS home ON m.home_club_id = home.club_id
-        JOIN CLUB AS away ON m.away_club_id = away.club_id
-        WHERE m.request_status = 'Accepted'
-          AND m.home_score IS NOT NULL
-          AND m.away_score IS NOT NULL
-        ORDER BY m.match_date DESC, m.kickoff_time DESC
-    """
-    completed_matches = fetch_all(completed_query)
+    if match is None:
+        return render_template("error.html", code=404, message="Match not found."), 404
 
-    return render_template(
-        "matches.html",
-        upcoming_matches=upcoming_matches,
-        completed_matches=completed_matches,
-    )
+    if match["request_status"] != "Accepted":
+        flash("Tickets can only be booked for accepted matches.", "danger")
+        return redirect(url_for("fan.fan_matches"))
+
+    if not match["is_future"] or match["home_score"] is not None:
+        flash("Ticket booking is closed for this match.", "danger")
+        return redirect(url_for("fan.fan_matches"))
+
+    return render_template("book_ticket.html", match=match)
 
 
 @fan_bp.route("/fan/matches/<int:match_id>/book", methods=["GET", "POST"])
@@ -287,46 +299,7 @@ def book_ticket(match_id):
     fan_id = session["user_id"]
 
     if request.method == "GET":
-        match_query = """
-            SELECT
-                m.match_id,
-                m.match_date,
-                m.kickoff_time,
-                m.venue,
-                m.request_status,
-                m.home_score,
-                m.ticket_price,
-                m.capacity,
-                home.name AS home_club_name,
-                away.name AS away_club_name,
-                (TIMESTAMP(m.match_date, m.kickoff_time) > NOW()) AS is_future,
-                COALESCE(SUM(tb.quantity), 0) AS booked_tickets,
-                m.capacity - COALESCE(SUM(tb.quantity), 0) AS remaining_tickets
-            FROM `MATCH` AS m
-            JOIN CLUB AS home ON m.home_club_id = home.club_id
-            JOIN CLUB AS away ON m.away_club_id = away.club_id
-            LEFT JOIN TICKET_BOOKING AS tb
-                ON m.match_id = tb.match_id AND tb.status = 'Booked'
-            WHERE m.match_id = %s
-            GROUP BY
-                m.match_id, m.match_date, m.kickoff_time, m.venue,
-                m.request_status, m.home_score, m.ticket_price, m.capacity,
-                home.name, away.name
-        """
-        match = fetch_one(match_query, (match_id,))
-
-        if match is None:
-            return render_template("error.html", code=404, message="Match not found."), 404
-
-        if match["request_status"] != "Accepted":
-            flash("Tickets can only be booked for accepted matches.", "danger")
-            return redirect(url_for("fan.fan_matches"))
-
-        if not match["is_future"] or match["home_score"] is not None:
-            flash("Ticket booking is closed for this match.", "danger")
-            return redirect(url_for("fan.fan_matches"))
-
-        return render_template("book_ticket.html", match=match)
+        return show_booking_form(match_id)
 
     # POST: Validate CSRF and requested quantity before starting the transaction
     if not is_valid_csrf():
@@ -343,14 +316,14 @@ def book_ticket(match_id):
         flash(f"Ticket quantity must be between 1 and {MAX_INT_UNSIGNED}.", "danger")
         return redirect(url_for("fan.book_ticket", match_id=match_id))
 
-    # Keep one connection open across the full booking transaction
+    # One booking uses a single connection from the lock to the commit.
     connection = get_db_connection()
     cursor = connection.cursor(dictionary=True)
 
     try:
         connection.start_transaction()
 
-        # Lock the MATCH row so concurrent bookings wait and cannot overbook the same seats
+        # 1. Lock this fixture. Other bookings for it must wait.
         lock_match_query = """
             SELECT
                 match_id,
@@ -381,6 +354,7 @@ def book_ticket(match_id):
             flash("Ticket booking is closed because kickoff has already passed.", "danger")
             return redirect(url_for("fan.fan_matches"))
 
+        # 2. Count seats, not booking rows. Cancelled bookings no longer use seats.
         booked_query = """
             SELECT COALESCE(SUM(quantity), 0) AS booked_tickets
             FROM TICKET_BOOKING
@@ -401,8 +375,8 @@ def book_ticket(match_id):
                 )
             return redirect(url_for("fan.book_ticket", match_id=match_id))
 
-        # Copy unit_price from the database row so the frontend can never spoof prices
-        ticket_price = Decimal(str(match["ticket_price"]))
+        # 3. Save the price read from MySQL, regardless of the displayed estimate.
+        ticket_price = match["ticket_price"]
         insert_booking_query = """
             INSERT INTO TICKET_BOOKING (
                 quantity, unit_price, status, cancelled_at, fan_id, match_id
@@ -412,7 +386,7 @@ def book_ticket(match_id):
         cursor.execute(insert_booking_query, (requested_quantity, ticket_price, fan_id, match_id))
         connection.commit()
 
-        total_cost = Decimal(requested_quantity) * ticket_price
+        total_cost = requested_quantity * ticket_price
         flash(
             f"Booking confirmed! {requested_quantity} ticket(s) booked for ${total_cost:.2f}.",
             "success",
@@ -501,7 +475,7 @@ def cancel_booking(booking_id):
         flash("Bookings cannot be cancelled after the match kickoff time.", "danger")
         return redirect(url_for("fan.my_bookings"))
 
-    # Preserve booking history by updating status and recording cancelled_at
+    # Keep the row for history. Check kickoff again in case time passed during the request.
     cancel_query = """
         UPDATE TICKET_BOOKING
         SET status = 'Cancelled',
@@ -509,6 +483,11 @@ def cancel_booking(booking_id):
         WHERE booking_id = %s
           AND fan_id = %s
           AND status = 'Booked'
+          AND EXISTS (
+              SELECT 1 FROM `MATCH` AS m
+              WHERE m.match_id = TICKET_BOOKING.match_id
+                AND TIMESTAMP(m.match_date, m.kickoff_time) > NOW()
+          )
     """
     try:
         updated = execute_write(cancel_query, (booking_id, fan_id))

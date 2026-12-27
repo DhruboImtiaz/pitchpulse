@@ -1,9 +1,11 @@
 """PitchPulse Flask application entry point.
 
-Registers the three route modules:
-  - auth_routes.py : Login, Logout, and session/CSRF helpers
-  - club_routes.py : Club Dashboard, Feature 4 (Matches & Results), Feature 8 (Ticket Sales)
-  - fan_routes.py  : Fan Feed (Feature 7), Matches (Feature 4), Ticket Booking (Feature 8)
+Each Blueprint groups related URLs. Start with a route in one of these files.
+  auth_routes.py      login and logout
+  club_routes.py      fixtures and results (4), home ticket sales (8)
+  fan_routes.py       fan feed (7), fixtures (4), ticket bookings (8)
+  players_routes.py   player contracts and salaries (1)
+  training_routes.py  training and attendance (2)
 """
 
 from datetime import date, datetime, time, timedelta

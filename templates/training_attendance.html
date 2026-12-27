@@ -40,19 +40,19 @@
                             </tr>
                         </thead>
                         <tbody>
-                            {% for p in eligible_players %}
+                            {% for player in eligible_players %}
                                 <tr>
-                                    <td><strong>#{{ p.jersey_no }}</strong></td>
-                                    <td><strong>{{ p.name }}</strong></td>
-                                    <td>{{ p.position }}</td>
+                                    <td><strong>#{{ player.jersey_no }}</strong></td>
+                                    <td><strong>{{ player.name }}</strong></td>
+                                    <td>{{ player.position }}</td>
                                     <td>
                                         {% if training_session.has_started %}
-                                            <select name="status_{{ p.player_id }}" class="form-select form-select-sm">
-                                                {% if p.attendance_status is none %}
+                                            <select name="status_{{ player.player_id }}" class="form-select form-select-sm">
+                                                {% if player.attendance_status is none %}
                                                     <option value="" selected>-- Unmarked --</option>
                                                 {% endif %}
-                                                {% for st in statuses %}
-                                                    <option value="{{ st }}" {% if p.attendance_status == st %}selected{% endif %}>{{ st }}</option>
+                                                {% for status in statuses %}
+                                                    <option value="{{ status }}" {% if player.attendance_status == status %}selected{% endif %}>{{ status }}</option>
                                                 {% endfor %}
                                             </select>
                                         {% else %}
