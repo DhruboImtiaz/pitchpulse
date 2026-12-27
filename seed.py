@@ -1,15 +1,18 @@
 """Seed script to populate PitchPulse with demonstration data.
 
-First-time usage (only runs when tables are empty):
+First-time usage (empty database — seeds Milestone 1 + Milestone 2):
     python seed.py
 
-Intentional reset (deletes existing rows and re-seeds fresh demo data):
+Non-destructive Milestone 2 upgrade on an existing Milestone 1 database:
+    python seed.py --milestone2
+
+Intentional full reset (DESTRUCTIVE — deletes all 10 tables' rows and re-seeds):
     python seed.py --reset
 
 All demonstration accounts use the password: password123
 """
 
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 import sys
 
@@ -19,20 +22,242 @@ import config
 from db import get_db_connection
 
 DEMO_PASSWORD = "password123"
-TABLES_IN_DELETE_ORDER = ("TICKET_BOOKING", "FOLLOWS", "`MATCH`", "FAN", "CLUB")
+
+# Child tables strictly before parent tables (respects ON DELETE RESTRICT)
+MILESTONE2_TABLES_DELETE_ORDER = (
+    "ATTENDS",
+    "TRAINING_SESSION",
+    "SALARY_PAYMENT",
+    "CONTRACT",
+    "PLAYER",
+)
+
+TABLES_IN_DELETE_ORDER = (
+    "ATTENDS",
+    "TRAINING_SESSION",
+    "SALARY_PAYMENT",
+    "CONTRACT",
+    "PLAYER",
+    "TICKET_BOOKING",
+    "FOLLOWS",
+    "`MATCH`",
+    "FAN",
+    "CLUB",
+)
+
+COMPOSITE_PK_TABLES = ("ATTENDS", "SALARY_PAYMENT", "FOLLOWS")
 
 
-def has_existing_data(cursor):
-    """Return True if any PitchPulse table already contains rows."""
-    for table in TABLES_IN_DELETE_ORDER:
+def has_existing_data(cursor, tables=TABLES_IN_DELETE_ORDER):
+    """Return True if any table in `tables` already contains rows."""
+    for table in tables:
         cursor.execute(f"SELECT COUNT(*) FROM {table}")
         if cursor.fetchone()[0] > 0:
             return True
     return False
 
 
+def _months_ago_first(today, months_back):
+    """Return the first day of the calendar month `months_back` months before `today`."""
+    year = today.year
+    month = today.month - months_back
+    while month <= 0:
+        month += 12
+        year -= 1
+    return date(year, month, 1)
+
+
+def _dob_years_ago(today, years, extra_days=0):
+    """Return a realistic birth date roughly `years` before `today`."""
+    try:
+        base = today.replace(year=today.year - years)
+    except ValueError:
+        base = today.replace(year=today.year - years, day=28)
+    return base - timedelta(days=extra_days)
+
+
+def insert_milestone2_data(cursor, today):
+    """Insert compact Milestone 2 sample data (players, contracts, salaries, training, attendance).
+
+    Looks up existing demo clubs by email rather than assuming fixed club IDs.
+    """
+    required_emails = ("barcelona@example.com", "realmadrid@example.com")
+    club_ids = {}
+    for email in required_emails:
+        cursor.execute("SELECT club_id FROM CLUB WHERE email = %s", (email,))
+        row = cursor.fetchone()
+        if row is None:
+            raise ValueError(
+                f"Required demo club '{email}' was not found in CLUB. "
+                "Cannot seed Milestone 2 sample data without existing demo clubs."
+            )
+        club_ids[email] = row[0]
+
+    barca_id = club_ids["barcelona@example.com"]
+    madrid_id = club_ids["realmadrid@example.com"]
+
+    # 1. Players (8 total: 5 linked to Barcelona, 3 linked to Real Madrid)
+    players_spec = [
+        ("ter_stegen", "Marc-Andre ter Stegen", _dob_years_ago(today, 33, 40), "Goalkeeper"),
+        ("pedri", "Pedri Gonzalez", _dob_years_ago(today, 23, 85), "Midfielder"),
+        ("yamal", "Lamine Yamal", _dob_years_ago(today, 19, 30), "Forward"),
+        ("araujo", "Ronald Araujo", _dob_years_ago(today, 27, 120), "Defender"),
+        ("gavi", "Gavi Paez", _dob_years_ago(today, 22, 60), "Midfielder"),
+        ("courtois", "Thibaut Courtois", _dob_years_ago(today, 33, 150), "Goalkeeper"),
+        ("bellingham", "Jude Bellingham", _dob_years_ago(today, 22, 110), "Midfielder"),
+        ("vinicius", "Vinicius Junior", _dob_years_ago(today, 25, 70), "Forward"),
+    ]
+    player_ids = {}
+    for key, name, dob, position in players_spec:
+        cursor.execute(
+            "INSERT INTO PLAYER (name, date_of_birth, position) VALUES (%s, %s, %s)",
+            (name, dob, position),
+        )
+        player_ids[key] = cursor.lastrowid
+
+    # 2. Contracts covering every Milestone 2 state:
+    # - Active expiring within 30 days (ter_stegen: +15d, courtois: +20d)
+    # - Active ending outside 30-day window (pedri, bellingham, vinicius)
+    # - Active joined recently after older past sessions (yamal: -3d)
+    # - Ended contract for a former player eligible on earlier sessions (araujo: -150d to -5d)
+    # - Scheduled future contract (gavi: +10d to +365d)
+    contracts_spec = [
+        ("c_ter_stegen", -200, 15, Decimal("180000.00"), 1, "Active", "ter_stegen", barca_id),
+        ("c_pedri", -180, 180, Decimal("220000.00"), 8, "Active", "pedri", barca_id),
+        ("c_yamal", -3, 300, Decimal("160000.00"), 19, "Active", "yamal", barca_id),
+        ("c_araujo", -150, -5, Decimal("175000.00"), 4, "Ended", "araujo", barca_id),
+        ("c_gavi", 10, 365, Decimal("150000.00"), 6, "Active", "gavi", barca_id),
+        ("c_courtois", -190, 20, Decimal("210000.00"), 1, "Active", "courtois", madrid_id),
+        ("c_bellingham", -200, 240, Decimal("260000.00"), 5, "Active", "bellingham", madrid_id),
+        ("c_vinicius", -200, 260, Decimal("280000.00"), 7, "Active", "vinicius", madrid_id),
+    ]
+    contract_ids = {}
+    for key, s_off, e_off, salary, jersey, status, p_key, c_id in contracts_spec:
+        cursor.execute(
+            """
+            INSERT INTO CONTRACT
+                (start_date, end_date, monthly_salary, jersey_no, status, player_id, club_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                today + timedelta(days=s_off),
+                today + timedelta(days=e_off),
+                salary,
+                jersey,
+                status,
+                player_ids[p_key],
+                c_id,
+            ),
+        )
+        contract_ids[key] = cursor.lastrowid
+
+    # 3. Salary payments (at least 1 paid month and eligible unpaid months per contract)
+    two_months_ago = _months_ago_first(today, 2)
+    one_month_ago = _months_ago_first(today, 1)
+
+    payments_spec = [
+        ("c_ter_stegen", two_months_ago, Decimal("180000.00"), min(today, two_months_ago + timedelta(days=27))),
+        ("c_pedri", one_month_ago, Decimal("220000.00"), min(today, one_month_ago + timedelta(days=25))),
+        ("c_araujo", two_months_ago, Decimal("175000.00"), min(today, two_months_ago + timedelta(days=26))),
+        ("c_courtois", one_month_ago, Decimal("210000.00"), min(today, one_month_ago + timedelta(days=25))),
+        ("c_bellingham", one_month_ago, Decimal("260000.00"), min(today, one_month_ago + timedelta(days=25))),
+        ("c_vinicius", one_month_ago, Decimal("280000.00"), min(today, one_month_ago + timedelta(days=25))),
+    ]
+    for c_key, salary_month, amount, paid_on in payments_spec:
+        cursor.execute(
+            """
+            INSERT INTO SALARY_PAYMENT (contract_id, salary_month, amount, paid_on)
+            VALUES (%s, %s, %s, %s)
+            """,
+            (contract_ids[c_key], salary_month, amount, paid_on),
+        )
+
+    # 4. Training sessions (past, past unmarked for live viva entry, and future)
+    sessions_spec = [
+        # Barcelona: 5 past sessions (session 5 left unmarked!) + 1 future session
+        ("b_s1", -14, time(9, 30), time(11, 0), "Ciutat Esportiva Pitch 1", "Ball Possession & Pressing", barca_id),
+        ("b_s2", -10, time(10, 0), time(11, 30), "Ciutat Esportiva Pitch 1", "Defensive Transitions", barca_id),
+        ("b_s3", -7, time(9, 0), time(10, 30), "Ciutat Esportiva Pitch 2", "Set Pieces & Corners", barca_id),
+        ("b_s4", -4, time(16, 0), time(17, 30), "Ciutat Esportiva Gym", "Recovery & Conditioning", barca_id),
+        ("b_s5_unmarked", -2, time(10, 0), time(11, 30), "Ciutat Esportiva Pitch 1", "Match Preparation", barca_id),
+        ("b_future", 3, time(10, 0), time(11, 30), "Ciutat Esportiva Pitch 1", "Tactical Shape", barca_id),
+        # Real Madrid: 1 past session + 1 future session
+        ("m_s1", -6, time(10, 0), time(11, 30), "Valdebebas Pitch 1", "Counter-Attacking", madrid_id),
+        ("m_future", 4, time(10, 0), time(11, 30), "Valdebebas Pitch 1", "Finishing Drills", madrid_id),
+    ]
+    session_ids = {}
+    for key, day_off, s_time, e_time, loc, focus, c_id in sessions_spec:
+        cursor.execute(
+            """
+            INSERT INTO TRAINING_SESSION
+                (session_date, start_time, end_time, location, focus, club_id)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (today + timedelta(days=day_off), s_time, e_time, loc, focus, c_id),
+        )
+        session_ids[key] = cursor.lastrowid
+
+    # 5. Attendance marks
+    # Note: Ter Stegen has 5 eligible started sessions (b_s1..b_s5_unmarked):
+    #   2 Present (b_s1, b_s3), 1 Late (b_s2), 1 Absent (b_s4), 1 Unmarked (b_s5_unmarked)
+    #   => 3 attended / 4 marked = 75.00% (exact worked example!).
+    # Note: b_s5_unmarked has ZERO rows so it is ready for live attendance entry during the viva.
+    attendance_rows = [
+        ("ter_stegen", "b_s1", "Present"),
+        ("pedri", "b_s1", "Present"),
+        ("araujo", "b_s1", "Present"),
+        ("ter_stegen", "b_s2", "Late"),
+        ("pedri", "b_s2", "Present"),
+        ("araujo", "b_s2", "Absent"),
+        ("ter_stegen", "b_s3", "Present"),
+        ("pedri", "b_s3", "Late"),
+        ("araujo", "b_s3", "Late"),
+        ("ter_stegen", "b_s4", "Absent"),
+        ("pedri", "b_s4", "Absent"),
+        ("courtois", "m_s1", "Present"),
+        ("bellingham", "m_s1", "Present"),
+        ("vinicius", "m_s1", "Late"),
+    ]
+    for p_key, s_key, status in attendance_rows:
+        cursor.execute(
+            "INSERT INTO ATTENDS (player_id, session_id, attendance_status) VALUES (%s, %s, %s)",
+            (player_ids[p_key], session_ids[s_key], status),
+        )
+
+
+def seed_milestone2_only(database_name=None):
+    """Add Milestone 2 sample data to an already-populated Milestone 1 database without touching Milestone 1 rows."""
+    target_db = database_name if database_name is not None else config.DB_NAME
+    today = date.today()
+
+    connection = get_db_connection(database_name=target_db)
+    cursor = connection.cursor()
+    try:
+        if has_existing_data(cursor, tables=MILESTONE2_TABLES_DELETE_ORDER):
+            print(
+                f"Milestone 2 tables in '{target_db}' already contain data. "
+                "Add-only seeding cancelled to prevent duplicates or overwrites."
+            )
+            return False
+
+        insert_milestone2_data(cursor, today)
+        connection.commit()
+        print(f"Milestone 2 sample data added to '{target_db}' successfully (existing Milestone 1 rows preserved).")
+        return True
+    except ValueError as err:
+        connection.rollback()
+        print(f"ERROR: {err}")
+        return False
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.close()
+
+
 def seed_database(database_name=None, reset=False):
-    """Insert demonstration data into the target database.
+    """Insert full demonstration data (Milestone 1 + Milestone 2) into the target database.
 
     If existing rows are found and reset is False, refuses to overwrite data
     and returns False. Returns True when seeding succeeds.
@@ -52,12 +277,13 @@ def seed_database(database_name=None, reset=False):
                     f"Database '{target_db}' already contains data. "
                     "Seeding cancelled to protect existing records."
                 )
-                print("To intentionally clear and re-seed, run: python seed.py --reset")
+                print("To add only Milestone 2 sample data to an existing Milestone 1 DB, run: python seed.py --milestone2")
+                print("To intentionally clear all tables and re-seed, run: python seed.py --reset")
                 return False
 
             for table in TABLES_IN_DELETE_ORDER:
                 cursor.execute(f"DELETE FROM {table}")
-                if table != "FOLLOWS":
+                if table not in COMPOSITE_PK_TABLES:
                     cursor.execute(f"ALTER TABLE {table} AUTO_INCREMENT = 1")
 
         # 1. Clubs (6)
@@ -80,8 +306,8 @@ def seed_database(database_name=None, reset=False):
         # 2. Fans (3)
         fans = [
             ("Dhrubo", "dhrubo@example.com"),
-            ("Aisha Rahman", "fan2@example.com"),
-            ("Rafiq Islam", "fan3@example.com"),
+            ("fan one", "fan2@example.com"),
+            ("fan two", "fan3@example.com"),
         ]
         fan_ids = {}
         for name, email in fans:
@@ -92,8 +318,6 @@ def seed_database(database_name=None, reset=False):
             fan_ids[email] = cursor.lastrowid
 
         # 3. Follows relationships
-        # Dhrubo follows Barcelona, Real Madrid (both sides of Match #4), and Liverpool.
-        # fan2 follows Arsenal and Manchester City. fan3 follows no clubs.
         follows_rows = [
             (fan_ids["dhrubo@example.com"], club_ids["Barcelona"], now - timedelta(days=30)),
             (fan_ids["dhrubo@example.com"], club_ids["Real Madrid"], now - timedelta(days=25)),
@@ -109,7 +333,6 @@ def seed_database(database_name=None, reset=False):
 
         # 4. Matches (10 scenarios covering every match state)
         matches_spec = [
-            # (key, day_offset, kickoff, venue, status, home_score, away_score, price, capacity, home, away)
             ("completed_1", -10, time(20, 0), "Spotify Camp Nou", "Accepted", 2, 1, Decimal("85.00"), 500, "Barcelona", "Real Madrid"),
             ("completed_0_0", -6, time(17, 30), "Anfield", "Accepted", 0, 0, Decimal("70.00"), 400, "Liverpool", "Arsenal"),
             ("awaiting_result", -2, time(19, 45), "Spotify Camp Nou", "Accepted", None, None, Decimal("90.00"), 300, "Barcelona", "Liverpool"),
@@ -121,7 +344,6 @@ def seed_database(database_name=None, reset=False):
             ("pending_2", 20, time(16, 30), "Etihad Stadium", "Pending", None, None, Decimal("80.00"), 250, "Manchester City", "Arsenal"),
             ("rejected_1", 22, time(19, 30), "Allianz Arena", "Rejected", None, None, Decimal("90.00"), 200, "Bayern Munich", "Liverpool"),
         ]
-
         match_ids = {}
         insert_match_sql = """
             INSERT INTO `MATCH` (
@@ -150,18 +372,14 @@ def seed_database(database_name=None, reset=False):
             (now - timedelta(days=14), 2, Decimal("85.00"), "Booked", None, "dhrubo@example.com", "completed_1"),
             (now - timedelta(days=9), 3, Decimal("70.00"), "Booked", None, "fan2@example.com", "completed_0_0"),
             (now - timedelta(days=5), 1, Decimal("90.00"), "Booked", None, "dhrubo@example.com", "awaiting_result"),
-            # Match 4 (cap 50): 5 active booked + 2 cancelled
             (now - timedelta(days=2), 2, Decimal("120.00"), "Booked", None, "dhrubo@example.com", "upcoming_partial"),
             (now - timedelta(days=2), 3, Decimal("120.00"), "Booked", None, "fan2@example.com", "upcoming_partial"),
             (now - timedelta(days=3), 2, Decimal("120.00"), "Cancelled", now - timedelta(days=1), "fan2@example.com", "upcoming_partial"),
-            # Match 5 (cap 10): 4 + 6 = 10 booked (Sold Out)
             (now - timedelta(days=3), 4, Decimal("110.00"), "Booked", None, "dhrubo@example.com", "sold_out"),
             (now - timedelta(days=2), 6, Decimal("110.00"), "Booked", None, "fan2@example.com", "sold_out"),
-            # Match 7 (cap 10): 4 + 3 = 7 booked (3 remaining)
             (now - timedelta(days=1), 4, Decimal("95.00"), "Booked", None, "fan2@example.com", "limited_seats"),
             (now - timedelta(hours=12), 3, Decimal("95.00"), "Booked", None, "fan3@example.com", "limited_seats"),
         ]
-
         insert_booking_sql = """
             INSERT INTO TICKET_BOOKING (
                 booked_at, quantity, unit_price, status, cancelled_at, fan_id, match_id
@@ -173,6 +391,9 @@ def seed_database(database_name=None, reset=False):
                 insert_booking_sql,
                 (booked_at, qty, price, status, cancelled_at, fan_ids[fan_email], match_ids[match_key]),
             )
+
+        # 6. Milestone 2 sample data (players, contracts, salaries, training, attendance)
+        insert_milestone2_data(cursor, today)
 
         connection.commit()
         print(f"Database '{target_db}' seeded successfully! (Demo password: {DEMO_PASSWORD})")
@@ -186,5 +407,16 @@ def seed_database(database_name=None, reset=False):
 
 
 if __name__ == "__main__":
-    reset_requested = "--reset" in sys.argv[1:]
+    args = set(sys.argv[1:])
+    reset_requested = "--reset" in args
+    milestone2_only = "--milestone2" in args
+
+    if reset_requested and milestone2_only:
+        print("ERROR: Do not combine --milestone2 with --reset.")
+        sys.exit(1)
+
+    if milestone2_only:
+        ok = seed_milestone2_only()
+        sys.exit(0 if ok else 1)
+
     seed_database(reset=reset_requested)

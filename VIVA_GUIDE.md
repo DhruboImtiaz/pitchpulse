@@ -359,3 +359,140 @@ VALUES (%s, %s, 'Booked', NULL, %s, %s);
     Passwords are salted and hashed using Werkzeug's `generate_password_hash()` before storage in `password_hash`, verified with `check_password_hash()`, and never stored in Flask sessions.
 32. **What is CSRF protection and how did you implement it?**
     Cross-Site Request Forgery tricks a logged-in user's browser into sending an unwanted POST request. We store a random token (`secrets.token_hex(16)`) in the user's session, include it as a hidden field in every POST form, and verify it on the server with `secrets.compare_digest()`.
+
+
+---
+
+# Milestone 2 Addendum — Players, Contracts, Salaries, Training & Attendance
+
+## G. Five New Database Tables, Keys & Functional Dependencies
+
+Milestone 2 adds **5 tables** to `pitchpulse` (10 application tables total), all using `InnoDB`, `utf8mb4`, `utf8mb4_unicode_ci`, and `ON DELETE RESTRICT` to protect financial, contract, and attendance history.
+
+### 1. `PLAYER`
+- **Columns:** `player_id INT UNSIGNED AUTO_INCREMENT` (**PK**), `name VARCHAR(100) NOT NULL`, `date_of_birth DATE NOT NULL`, `position VARCHAR(30) NOT NULL`.
+- **Constraints:** `chk_player_position CHECK (position IN ('Goalkeeper', 'Defender', 'Midfielder', 'Forward'))`.
+- **Why no `club_id`, `monthly_salary`, `jersey_no`, or `age`?** A player's club, salary, and jersey change over time, so they belong in `CONTRACT`. `age` changes every birthday and is derived with `TIMESTAMPDIFF(YEAR, date_of_birth, CURDATE())`.
+- **Functional dependency:** `player_id → {name, date_of_birth, position}`.
+
+### 2. `CONTRACT`
+- **Columns:** `contract_id INT UNSIGNED AUTO_INCREMENT` (**PK**), `start_date DATE NOT NULL`, `end_date DATE NOT NULL`, `monthly_salary DECIMAL(10,2) NOT NULL`, `jersey_no TINYINT UNSIGNED NOT NULL`, `status ENUM('Active','Ended') NOT NULL DEFAULT 'Active'`, `player_id INT UNSIGNED NOT NULL` (**FK → `PLAYER`**), `club_id INT UNSIGNED NOT NULL` (**FK → `CLUB`**).
+- **Constraints:** `chk_contract_dates (end_date >= start_date)`, `chk_contract_monthly_salary (monthly_salary > 0)`, `chk_contract_jersey_no (jersey_no BETWEEN 1 AND 99)`.
+- **Derived display states:** `Ended` (`status = 'Ended'`), `Scheduled` (`status = 'Active'` and `start_date > CURDATE()`), `Expired` (`status = 'Active'` and `end_date < CURDATE()`), `Active` (`status = 'Active'` and `start_date <= CURDATE() <= end_date`).
+- **Inclusive dates & early closure:** Both `start_date` and `end_date` are inclusive. Ending an in-force contract early sets `status = 'Ended'` and `end_date = CURDATE()`, so today remains its final covered date and a replacement contract or jersey can begin tomorrow.
+- **Functional dependency:** `contract_id → {start_date, end_date, monthly_salary, jersey_no, status, player_id, club_id}`.
+
+### 3. `SALARY_PAYMENT` (Weak Entity)
+- **Columns:** `contract_id INT UNSIGNED NOT NULL` (**FK → `CONTRACT`**), `salary_month DATE NOT NULL`, `amount DECIMAL(10,2) NOT NULL`, `paid_on DATE NOT NULL`.
+- **Composite Primary Key:** `PRIMARY KEY (contract_id, salary_month)` — no separate `payment_id`.
+- **Constraints:** `chk_salary_payment_first_day (DAYOFMONTH(salary_month) = 1)`, `chk_salary_payment_amount (amount > 0)`.
+- **Functional dependency:** `(contract_id, salary_month) → {amount, paid_on}`.
+
+### 4. `TRAINING_SESSION`
+- **Columns:** `session_id INT UNSIGNED AUTO_INCREMENT` (**PK**), `session_date DATE NOT NULL`, `start_time TIME NOT NULL`, `end_time TIME NOT NULL`, `location VARCHAR(150) NOT NULL`, `focus VARCHAR(100) NOT NULL`, `club_id INT UNSIGNED NOT NULL` (**FK → `CLUB`**).
+- **Constraints:** `chk_training_session_times (end_time > start_time)`.
+- **Functional dependency:** `session_id → {session_date, start_time, end_time, location, focus, club_id}`.
+
+### 5. `ATTENDS` (Many-to-Many Junction Table)
+- **Columns:** `player_id INT UNSIGNED NOT NULL` (**FK → `PLAYER`**), `session_id INT UNSIGNED NOT NULL` (**FK → `TRAINING_SESSION`**), `attendance_status ENUM('Present','Absent','Late') NOT NULL`.
+- **Composite Primary Key:** `PRIMARY KEY (player_id, session_id)` — guarantees at most one attendance status per player per session; absence of a row means **Unmarked** (never assumed `Absent`).
+- **Functional dependency:** `(player_id, session_id) → attendance_status`.
+
+---
+
+## H. ER Mapping, Normalization & MySQL vs. Flask Enforcement
+
+### Relationship Cardinalities & ER Mapping
+- `PLAYER (1) — Signs — (N) CONTRACT` and `CLUB (1) — Issues — (N) CONTRACT` → `player_id` and `club_id` placed as FKs in `CONTRACT`.
+- `CONTRACT (1) — Pays — (N) SALARY_PAYMENT` (identifying relationship for weak entity) → `contract_id` becomes part of `SALARY_PAYMENT`'s composite PK `(contract_id, salary_month)`.
+- `CLUB (1) — Schedules — (N) TRAINING_SESSION` → `club_id` placed as FK in `TRAINING_SESSION`.
+- `PLAYER (M) — Attends — (N) TRAINING_SESSION` → junction table `ATTENDS` with composite PK `(player_id, session_id)` and attribute `attendance_status`.
+
+### 1NF, 2NF, 3NF Verification (All 5 New Tables)
+- **1NF:** Every column holds atomic values (`PLAYER` has no repeating list of contracts; `TRAINING_SESSION` has no list of attendee IDs).
+- **2NF:** Single-column PK tables (`PLAYER`, `CONTRACT`, `TRAINING_SESSION`) cannot have partial dependencies. For composite-PK tables:
+  - `SALARY_PAYMENT(contract_id, salary_month)`: `amount` and `paid_on` depend on *both* which contract and which month was paid (neither alone determines `paid_on`).
+  - `ATTENDS(player_id, session_id)`: `attendance_status` depends on *both* which player and which session.
+- **3NF:** No non-key attribute determines another non-key attribute. `SALARY_PAYMENT.amount` is a historical transaction snapshot (not transitively derived if a future contract rate changes); derived metrics (`age`, `days_remaining`, `total_paid`, attendance percentages) are calculated via SQL/Python rather than stored.
+
+### Enforced by MySQL vs. Enforced in Flask
+| Enforced Directly by MySQL | Enforced in Flask (Application Logic & Transactions) |
+| :--- | :--- |
+| Primary keys & composite PK uniqueness (`SALARY_PAYMENT`, `ATTENDS`) | Non-overlapping contract dates across rows for a player (all clubs) |
+| Foreign keys (`ON DELETE RESTRICT`) | Non-overlapping jersey numbers across rows at the same club |
+| Valid `position`, `status`, `attendance_status` values (`CHECK` / `ENUM`) | Birth date `< CURDATE()`, future session start time, non-future salary month |
+| `end_date >= start_date`, `monthly_salary > 0`, `jersey_no BETWEEN 1 AND 99` | Salary month intersects contract `[start_date, end_date]` & contract started |
+| `DAYOFMONTH(salary_month) = 1`, `amount > 0`, `end_time > start_time` | Same-club training session overlap check (`start_time < end AND end_time > start`) |
+| Exact `DECIMAL(10,2)` storage | Club ownership scoping (`session["user_id"]`), CSRF, historical roster eligibility, rejecting early attendance |
+
+---
+
+## I. End-to-End Flow Traces (Milestone 2)
+
+### 1. Registering a Player + Initial Contract
+`User submits form on /club/players/register` → `POST /club/players/register` (`players_routes.py:register_player`) → checks `check_access("club")`, `is_valid_csrf()`, validates name, `dob < today`, `position`, `end_date >= start_date`, `monthly_salary` (`DECIMAL(10,2)`), `jersey_no` (`1..99`) → opens ONE `get_db_connection()`, runs `connection.start_transaction()`, locks `CLUB` row (`FOR UPDATE`), checks jersey overlap → `INSERT INTO PLAYER`, reads `cursor.lastrowid`, `INSERT INTO CONTRACT` using `session["user_id"]` → `connection.commit()` (or rolls back BOTH on any failure) → flashes success and redirects to `/club/players` showing the new player in the active roster with SQL-calculated age.
+
+### 2. Recording a Monthly Salary Payment
+`Club selects month (e.g. 2026-12) on /club/contracts/1/payments` → `POST /club/contracts/1/payments` (`players_routes.py:contract_payments`) → verifies club role, CSRF, ownership (`contract.club_id == session["user_id"]`), re-reads authoritative `monthly_salary` and dates from `CONTRACT` (ignoring any tampered form amount), converts `YYYY-MM` to `YYYY-MM-01`, checks contract started, month not in future, and `[month_start, month_end]` intersects `[start_date, end_date]` → `INSERT INTO SALARY_PAYMENT (contract_id, salary_month, amount, paid_on)` with `paid_on = CURDATE()` (catches MySQL error `1062` if already paid) → commits and redirects back to `/club/contracts/1/payments`, displaying the new payment row and updated `COALESCE(SUM(amount), 0.00)` total.
+
+### 3. Recording Training Attendance
+`Club picks statuses on /club/training/5/attendance and clicks Save Attendance` → `POST /club/training/5/attendance` (`training_routes.py:session_attendance`) → verifies club role, CSRF, session ownership, and `has_started = 1` → queries historical eligible player IDs (`c.start_date <= ts.session_date AND c.end_date >= ts.session_date`) → validates EVERY `status_<player_id>` field (rejecting the entire batch with zero writes if any player ID is ineligible or status is invalid; skipping blank Unmarked values so saved rows are never erased) → opens ONE transaction and runs `INSERT INTO ATTENDS ... ON DUPLICATE KEY UPDATE attendance_status = VALUES(attendance_status)` for each mark → `connection.commit()` → redirects to `/club/training/5/attendance` showing preselected saved statuses.
+
+---
+
+## J. 18 Milestone 2 Viva Questions & Short Answers
+
+1. **Why does `PLAYER` have no `club_id`, salary, or jersey number?**
+   Because a player can sign multiple contracts over their career with different clubs, salaries, and jersey numbers. Keeping those attributes in `CONTRACT` preserves full history without duplicating the player.
+2. **Why calculate age from `date_of_birth`?**
+   `age` changes every year; storing it would quickly become stale. `TIMESTAMPDIFF(YEAR, date_of_birth, CURDATE())` is always accurate.
+3. **Why is `CONTRACT` a separate table?**
+   It models the time-bound agreement between a `PLAYER` and a `CLUB` with its own attributes (`start_date`, `end_date`, `monthly_salary`, `jersey_no`, `status`) and supports multiple historical contracts per player.
+4. **Why would `UNIQUE(club_id, jersey_no)` block valid historical data?**
+   Because once Player A leaves a club, Player B should be able to wear that jersey number in a later non-overlapping contract. A permanent `UNIQUE` constraint would forbid reusing jersey numbers across seasons.
+5. **How does an inclusive contract overlap test work?**
+   Two inclusive date intervals `[A_start, A_end]` and `[B_start, B_end]` overlap if and only if `A_start <= B_end AND A_end >= B_start`. If Contract A ends today, a replacement starting tomorrow has `A_end < B_start` and does not overlap.
+6. **How do we know a contract expired without running a daily update?**
+   We derive the display state in SQL from `status` and `CURDATE()`: if `status = 'Active'` and `end_date < CURDATE()`, it is displayed as `Expired` automatically without any scheduled job.
+7. **Why is `SALARY_PAYMENT` a weak entity and why is its key composite?**
+   A salary payment cannot exist without its parent `CONTRACT` and is uniquely identified by `(contract_id, salary_month)` — guaranteeing at most one payment per contract per calendar month without needing a surrogate `payment_id`.
+8. **Why use a `DATE` for `salary_month` and `DECIMAL` for money?**
+   Storing `salary_month` as a `DATE` on the 1st of the month (`CHECK (DAYOFMONTH(salary_month) = 1)`) allows proper chronological sorting and date comparisons. `DECIMAL(10,2)` gives exact base-10 arithmetic without floating-point rounding errors.
+9. **How does a payment record differ from a contract's monthly salary?**
+   `CONTRACT.monthly_salary` is the agreed monthly rate, while `SALARY_PAYMENT.amount` records the actual historical transaction paid on `paid_on`.
+10. **Why must player registration and the first contract share a transaction?**
+    Because `PLAYER` has no `club_id`. If inserting the initial `CONTRACT` failed (e.g., jersey conflict) without rolling back the `PLAYER` insert, an orphan player unlinked to any club would be left behind.
+11. **Why does `ATTENDS` use two foreign keys as its primary key?**
+    `(player_id, session_id)` resolves the Many-to-Many relationship between `PLAYER` and `TRAINING_SESSION` and enforces at the database level that each player has at most one attendance mark per session.
+12. **How do we identify players eligible on an earlier session date?**
+    By joining `TRAINING_SESSION` to `CONTRACT` on `c.club_id = ts.club_id AND c.start_date <= ts.session_date AND c.end_date >= ts.session_date`, so former players who were contracted on that date still appear and later signings are excluded.
+13. **Why use `LEFT JOIN` when displaying an attendance sheet?**
+    So eligible players who do not yet have a row in `ATTENDS` still appear on the sheet as `Unmarked` instead of disappearing.
+14. **What is the difference between `Absent` and `Unmarked`?**
+    `Absent` is an explicit row in `ATTENDS` (`attendance_status = 'Absent'`) and reduces attendance percentage. `Unmarked` means no row exists yet (attendance wasn't recorded) and is excluded from the denominator (`marked`).
+15. **Why can `COUNT(*)` be misleading after a `LEFT JOIN`?**
+    `COUNT(*)` counts every joined row including rows where the right-hand table is `NULL`, turning 0 matching training sessions into `1`. `COUNT(ts.session_id)` ignores `NULL`s and accurately returns `0`.
+16. **How does conditional aggregation calculate attendance?**
+    `SUM(CASE WHEN a.attendance_status = 'Present' THEN 1 ELSE 0 END)` (and similarly for `'Late'` and `'Absent'`) counts each status in a single `GROUP BY` pass, giving `marked = Present + Late + Absent`, `attended = Present + Late`, `unmarked = eligible - marked`, and `100 * attended / marked`.
+17. **How do we prevent one club from modifying another club's data?**
+    Every club route calls `check_access("club")`, reads the acting club exclusively from `session["user_id"]` (never from hidden fields), and checks `club_id == session["user_id"]` on every lookup and `WHERE club_id = %s` on writes, returning `403` on cross-club attempts.
+18. **Why do two back-to-back sessions pass the overlap check?**
+    The session overlap test uses strict inequalities (`existing.start_time < proposed_end AND existing.end_time > proposed_start`). For `09:00–10:30` and `10:30–12:00`, `10:30 > 10:30` is false, so back-to-back sessions are allowed.
+
+---
+
+## K. 3–5 Minute Viva Demo Script (Using Seeded Records)
+
+1. **Login & Dashboard (30s):** Log in as **Barcelona** (`barcelona@example.com` / `password123`). Point out the updated Club Dashboard showing **Contracts Expiring Within 30 Days (`1`)** and **Next Training Session** alongside Milestone 1 match/ticket stats.
+2. **Roster, Registration & Contracts (90s):**
+   - Open **Players** → show active roster (Ter Stegen `#1`, Pedri `#8`, Yamal `#19`) with SQL-calculated ages, plus **Scheduled & Historical Contracts** (Ronald Araujo `Ended`, Gavi Paez `Scheduled`).
+   - Open **Register Player** → briefly try jersey `#1` (shows atomic rollback & conflict message), then register a new player with a free jersey (e.g. `#21`).
+   - Open **Contracts → Expiring Soon (30d)** → show Marc-Andre ter Stegen (`15 days left`), click **Renew** to extend his `end_date`, and note how `contract_id`, salary, and past payments stay intact.
+3. **Salary Payments (45s):**
+   - Click **Payments** on Ter Stegen's contract → show existing paid month and total (`COALESCE(SUM(amount), 0)`).
+   - Record an unpaid eligible month (e.g., last month) → show server-enforced rate & today's `paid_on`. Try submitting the same month again → show duplicate composite-key protection.
+4. **Training, Historical Sheet & Attendance Report (90s):**
+   - Open **Training** → open the **Attendance Report** first and highlight **Marc-Andre ter Stegen: 5 eligible, 4 marked (2 Present, 1 Late, 1 Absent), 1 Unmarked = `75.00%`** and **Lamine Yamal: `N/A`** (0 marked).
+   - Open **Past Session #1 (-14 days)** → point out **Ronald Araujo** (ended 5 days ago) IS on the sheet, while **Lamine Yamal** (joined 3 days ago) is NOT.
+   - Open the **Unmarked Past Session (-2 days, Match Preparation)** → point out **Lamine Yamal** IS eligible and Araujo is NOT; mark attendance for the squad, click **Save Attendance**, then edit one mark from `Present` to `Late` to demonstrate upsert without duplicates.
+   - Return to **Attendance Report** to show the updated percentages immediately.

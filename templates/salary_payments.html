@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Salary Payments - PitchPulse{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <h1 class="h3 page-title mb-0">Salary Payments &mdash; {{ contract.player_name }}</h1>
+    <a href="{{ url_for('players.list_contracts') }}" class="btn btn-outline-secondary btn-sm">&larr; Back to Contracts</a>
+</div>
+
+<div class="card shadow-sm mb-4">
+    <div class="card-body">
+        <div class="row g-3 align-items-center">
+            <div class="col-md-8 small">
+                <strong>Contract #{{ contract.contract_id }}</strong> &middot;
+                {{ contract.player_position }} &middot; Jersey #{{ contract.jersey_no }}<br>
+                Covered Period: <strong>{{ contract.start_date }}</strong> to <strong>{{ contract.end_date }}</strong> &middot;
+                State: <strong>{{ contract.display_state }}</strong><br>
+                Agreed Monthly Rate: <strong>${{ contract.monthly_salary | format_money }}</strong>
+            </div>
+            <div class="col-md-4 text-md-end">
+                <div class="text-muted small">Total Paid for Contract</div>
+                <div class="fs-4 fw-bold text-success">${{ total_paid | format_money }}</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card shadow-sm mb-4">
+    <div class="card-header bg-white fw-semibold">Record Monthly Salary Payment</div>
+    <div class="card-body">
+        <form method="post" action="{{ url_for('players.contract_payments', contract_id=contract.contract_id) }}" class="row g-3 align-items-end">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+            <div class="col-md-4">
+                <label for="salary_month" class="form-label fw-semibold">Salary Month</label>
+                <input
+                    id="salary_month"
+                    name="salary_month"
+                    type="month"
+                    class="form-control"
+                    value="{{ entered_month }}"
+                    required
+                >
+            </div>
+            <div class="col-md-4">
+                <label class="form-label fw-semibold">Amount (Server-Verified Rate)</label>
+                <input type="text" class="form-control bg-light" value="${{ contract.monthly_salary | format_money }}" readonly>
+            </div>
+            <div class="col-md-4">
+                <button type="submit" class="btn btn-pitch w-100">Record Payment</button>
+            </div>
+        </form>
+        <div class="form-text mt-2">
+            Eligible months must intersect the contract period and have already begun. Payment date is recorded automatically as today.
+        </div>
+    </div>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-header bg-white fw-semibold">Payment History</div>
+    <div class="card-body p-0">
+        {% if payments %}
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Salary Month</th>
+                            <th class="text-end">Amount Paid</th>
+                            <th>Paid On</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for pay in payments %}
+                            <tr>
+                                <td><strong>{{ pay.salary_month | format_month }}</strong></td>
+                                <td class="text-end">${{ pay.amount | format_money }}</td>
+                                <td>{{ pay.paid_on }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="p-4 text-muted">No salary payments recorded for this contract yet. Total paid: $0.00.</div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

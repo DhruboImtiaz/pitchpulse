@@ -189,6 +189,122 @@ ORDER BY m.match_date DESC;
 
 
 -- ============================================================
+-- FEATURE 1: PLAYERS, CONTRACTS, AND SALARY PAYMENTS (READ-ONLY)
+-- ============================================================
+
+-- 10a. Current Active Club Roster with Calculated Age (Barcelona: club_id = 1)
+SELECT
+    p.player_id,
+    p.name,
+    TIMESTAMPDIFF(YEAR, p.date_of_birth, CURDATE()) AS age,
+    p.position,
+    c.contract_id,
+    c.jersey_no,
+    c.start_date,
+    c.end_date,
+    c.monthly_salary
+FROM CONTRACT AS c
+JOIN PLAYER AS p ON c.player_id = p.player_id
+WHERE c.club_id = 1
+  AND c.status = 'Active'
+  AND c.start_date <= CURDATE()
+  AND c.end_date >= CURDATE()
+ORDER BY c.jersey_no ASC, p.name ASC;
+
+-- 10b. Active Contracts Expiring Within 30 Days (today through today + 30 days inclusive)
+SELECT
+    c.contract_id,
+    p.name AS player_name,
+    p.position,
+    c.jersey_no,
+    c.start_date,
+    c.end_date,
+    DATEDIFF(c.end_date, CURDATE()) AS days_remaining,
+    c.monthly_salary
+FROM CONTRACT AS c
+JOIN PLAYER AS p ON c.player_id = p.player_id
+WHERE c.club_id = 1
+  AND c.status = 'Active'
+  AND c.start_date <= CURDATE()
+  AND c.end_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 30 DAY)
+ORDER BY c.end_date ASC, p.name ASC;
+
+-- 10c. Salary Payment History for a Contract (contract_id = 1)
+SELECT
+    salary_month,
+    DATE_FORMAT(salary_month, '%M %Y') AS month_label,
+    amount,
+    paid_on
+FROM SALARY_PAYMENT
+WHERE contract_id = 1
+ORDER BY salary_month DESC;
+
+-- 10d. Total Paid for a Contract Using COALESCE (returns 0.00 when no payments exist)
+SELECT COALESCE(SUM(amount), 0.00) AS total_paid
+FROM SALARY_PAYMENT
+WHERE contract_id = 1;
+
+
+-- ============================================================
+-- FEATURE 2: TRAINING SESSIONS AND ATTENDANCE (READ-ONLY)
+-- ============================================================
+
+-- 10e. Historical Attendance Sheet for a Past Session (session_id = 1, club_id = 1)
+-- Uses contract dates covering session_date (not today's roster) and LEFT JOIN ATTENDS.
+SELECT
+    p.player_id,
+    p.name,
+    p.position,
+    c.jersey_no,
+    COALESCE(a.attendance_status, 'Unmarked') AS attendance_status
+FROM TRAINING_SESSION AS ts
+JOIN CONTRACT AS c
+    ON c.club_id = ts.club_id
+   AND c.start_date <= ts.session_date
+   AND c.end_date >= ts.session_date
+JOIN PLAYER AS p ON p.player_id = c.player_id
+LEFT JOIN ATTENDS AS a
+    ON a.player_id = p.player_id
+   AND a.session_id = ts.session_id
+WHERE ts.session_id = 1
+  AND ts.club_id = 1
+ORDER BY c.jersey_no ASC, p.name ASC;
+
+-- 10f. Player Attendance Report for a Club (club_id = 1; excludes future sessions)
+-- Counts ts.session_id (not COUNT(*)), computes Present/Late/Absent/Unmarked & percentage with NULLIF.
+SELECT
+    p.player_id,
+    p.name AS player_name,
+    p.position,
+    COUNT(ts.session_id) AS eligible_sessions,
+    COALESCE(SUM(CASE WHEN a.attendance_status IN ('Present', 'Late', 'Absent') THEN 1 ELSE 0 END), 0) AS marked_sessions,
+    COALESCE(SUM(CASE WHEN a.attendance_status = 'Present' THEN 1 ELSE 0 END), 0) AS present_count,
+    COALESCE(SUM(CASE WHEN a.attendance_status = 'Late' THEN 1 ELSE 0 END), 0) AS late_count,
+    COALESCE(SUM(CASE WHEN a.attendance_status = 'Absent' THEN 1 ELSE 0 END), 0) AS absent_count,
+    COUNT(ts.session_id)
+        - COALESCE(SUM(CASE WHEN a.attendance_status IN ('Present', 'Late', 'Absent') THEN 1 ELSE 0 END), 0)
+        AS unmarked_count,
+    ROUND(
+        100.0 * COALESCE(SUM(CASE WHEN a.attendance_status IN ('Present', 'Late') THEN 1 ELSE 0 END), 0)
+        / NULLIF(COALESCE(SUM(CASE WHEN a.attendance_status IN ('Present', 'Late', 'Absent') THEN 1 ELSE 0 END), 0), 0),
+        2
+    ) AS attendance_percentage
+FROM PLAYER AS p
+JOIN CONTRACT AS c ON c.player_id = p.player_id
+LEFT JOIN TRAINING_SESSION AS ts
+    ON ts.club_id = c.club_id
+   AND ts.session_date >= c.start_date
+   AND ts.session_date <= c.end_date
+   AND TIMESTAMP(ts.session_date, ts.start_time) <= NOW()
+LEFT JOIN ATTENDS AS a
+    ON a.player_id = p.player_id
+   AND a.session_id = ts.session_id
+WHERE c.club_id = 1
+GROUP BY p.player_id, p.name, p.position
+ORDER BY p.name ASC;
+
+
+-- ============================================================
 -- SECTION B: DATA-MODIFYING QUERIES (INSERT / UPDATE / DELETE)
 -- WARNING: The queries below modify table rows. They are wrapped
 -- in comments or transactions so running this file does not

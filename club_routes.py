@@ -144,12 +144,34 @@ def club_dashboard():
     """
     total_tickets_sold = fetch_one(tickets_sold_query, (club_id,))["total_tickets_sold"]
 
+    expiring_contracts_query = """
+        SELECT COUNT(*) AS expiring_count
+        FROM CONTRACT
+        WHERE club_id = %s
+          AND status = 'Active'
+          AND start_date <= CURDATE()
+          AND end_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 30 DAY)
+    """
+    expiring_contracts_count = fetch_one(expiring_contracts_query, (club_id,))["expiring_count"]
+
+    next_training_query = """
+        SELECT session_id, session_date, start_time, end_time, location, focus
+        FROM TRAINING_SESSION
+        WHERE club_id = %s
+          AND TIMESTAMP(session_date, start_time) > NOW()
+        ORDER BY session_date ASC, start_time ASC
+        LIMIT 1
+    """
+    next_training = fetch_one(next_training_query, (club_id,))
+
     return render_template(
         "club_dashboard.html",
         upcoming_count=upcoming_count,
         pending_count=pending_count,
         total_tickets_sold=total_tickets_sold,
         upcoming_matches=upcoming_matches,
+        expiring_contracts_count=expiring_contracts_count,
+        next_training=next_training,
     )
 
 

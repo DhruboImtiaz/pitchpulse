@@ -6,7 +6,7 @@ Registers the three route modules:
   - fan_routes.py  : Fan Feed (Feature 7), Matches (Feature 4), Ticket Booking (Feature 8)
 """
 
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from flask import Flask, render_template
@@ -15,6 +15,8 @@ import config
 from auth_routes import auth_bp, get_csrf_token
 from club_routes import club_bp
 from fan_routes import fan_bp
+from players_routes import players_bp
+from training_routes import training_bp
 
 app = Flask(__name__)
 app.secret_key = config.SECRET_KEY
@@ -22,6 +24,8 @@ app.secret_key = config.SECRET_KEY
 app.register_blueprint(auth_bp)
 app.register_blueprint(club_bp)
 app.register_blueprint(fan_bp)
+app.register_blueprint(players_bp)
+app.register_blueprint(training_bp)
 
 
 @app.context_processor
@@ -60,6 +64,16 @@ def format_datetime(value):
         return ""
     if isinstance(value, datetime):
         return value.strftime("%Y-%m-%d %H:%M")
+    return str(value)
+
+
+@app.template_filter("format_month")
+def format_month(value):
+    """Format a first-of-month DATE (e.g. 2027-02-01) as 'February 2027'."""
+    if value is None:
+        return ""
+    if isinstance(value, (date, datetime)):
+        return value.strftime("%B %Y")
     return str(value)
 
 

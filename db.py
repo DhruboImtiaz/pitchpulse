@@ -1,4 +1,4 @@
-"""Simple MySQL connection and query helpers for PitchPulse (raw SQL, no ORM)."""
+"""Simple MySQL connection and query helpers for PitchPulse"""
 
 import mysql.connector
 

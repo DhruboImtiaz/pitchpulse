@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Schedule Training Session - PitchPulse{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-7">
+        <div class="card shadow-sm">
+            <div class="card-body p-4">
+                <h1 class="h4 page-title mb-1">Schedule Training Session</h1>
+                <p class="text-muted small mb-4">
+                    Club: <strong>{{ session.get('name') }}</strong>. Sessions stay within one calendar day and cannot overlap another session for your club (back-to-back sessions are allowed).
+                </p>
+
+                <form method="post" action="{{ url_for('training.create_session') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+                    <div class="mb-3">
+                        <label for="session_date" class="form-label fw-semibold">Session Date</label>
+                        <input id="session_date" name="session_date" type="date" class="form-control" value="{{ form_data.session_date }}" required>
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label for="start_time" class="form-label fw-semibold">Start Time</label>
+                            <input id="start_time" name="start_time" type="time" class="form-control" value="{{ form_data.start_time }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="end_time" class="form-label fw-semibold">End Time</label>
+                            <input id="end_time" name="end_time" type="time" class="form-control" value="{{ form_data.end_time }}" required>
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="location" class="form-label fw-semibold">Location</label>
+                        <input
+                            id="location"
+                            name="location"
+                            type="text"
+                            maxlength="150"
+                            class="form-control"
+                            value="{{ form_data.location }}"
+                            placeholder="e.g. Ciutat Esportiva Pitch 1"
+                            required
+                        >
+                    </div>
+
+                    <div class="mb-4">
+                        <label for="focus" class="form-label fw-semibold">Training Focus</label>
+                        <input
+                            id="focus"
+                            name="focus"
+                            type="text"
+                            maxlength="100"
+                            class="form-control"
+                            value="{{ form_data.focus }}"
+                            placeholder="e.g. Pressing & Set Pieces"
+                            required
+                        >
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button type="submit" class="btn btn-pitch">Schedule Session</button>
+                        <a href="{{ url_for('training.list_sessions') }}" class="btn btn-outline-secondary">Cancel</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

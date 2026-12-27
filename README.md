@@ -1,166 +1,107 @@
 # PitchPulse — Football Club & Fan Management System
 
 ## 1. Project Overview
-PitchPulse is an undergraduate Database Management Systems (DBMS) course project built with **Python**, **Flask**, and **MySQL 8.0.16+** using raw, parameterized SQL queries (no ORM). This milestone implements role-based authentication and three core features from the full PitchPulse specification while keeping the database schema aligned with the complete ER diagram and relational schema for future milestones.
+PitchPulse is an undergraduate Database Management Systems (DBMS) course project built with **Python**, **Flask**, and **MySQL 8.0.16+** using raw, parameterized SQL queries (no ORM). Everything runs locally on `127.0.0.1:5000` with locally bundled Bootstrap 5 assets (no internet connection required).
 
-## 2. Implemented Features
-- **Login & Logout (Club and Fan roles):** Role-based authentication against separate `CLUB` and `FAN` tables using `werkzeug.security` password hashes, Flask sessions, and CSRF protection.
-- **Feature 4 — Match Fixtures and Results (Club + Fan):**
-  - Home clubs create match requests (`Pending`) with opponent, date, kickoff time, venue, ticket price (`DECIMAL(10,2)` up to `99999999.99`, max 2 decimal places), and stadium capacity (`INT UNSIGNED`, `1` to `4294967295`).
-  - Receiving (away) clubs accept or reject incoming pending requests; requesting clubs track outgoing request statuses.
-  - Clubs view their accepted matches grouped into **Upcoming**, **Awaiting Results**, and **Completed**.
-  - Home clubs record official scores after kickoff (including valid `0-0` draws).
-  - Fans view all confirmed upcoming fixtures and completed results (never `Pending` or `Rejected` requests).
-- **Feature 7 — Club Following and Fan Feed (Fan):**
-  - Explore all registered clubs and search by club name or city (`LIKE`).
-  - Follow and unfollow clubs (`FOLLOWS` junction table with composite primary key `(fan_id, club_id)`).
-  - Personalized Fan Dashboard displaying upcoming fixtures (ascending) and recent results (descending) for followed clubs without duplicate entries when following both clubs in a match.
-- **Feature 8 — Match Ticket Booking (Club + Fan):**
-  - Fans browse upcoming accepted matches with live remaining ticket availability (calculated via SQL) and book tickets for any eligible match.
-  - Overbooking is prevented using a MySQL transaction with `SELECT ... FOR UPDATE` on the target `` `MATCH` `` row.
-  - `unit_price` is snapshotted from `` `MATCH`.ticket_price `` on the server at booking time.
-  - Fans view booking history and cancel active bookings before kickoff (`status = 'Cancelled'`, `cancelled_at = CURRENT_TIMESTAMP`), preserving history and automatically freeing seats.
-  - Home clubs view per-match ticket sales, remaining seats, and active revenue (`LEFT JOIN`, `SUM`, `COALESCE`, `GROUP BY`).
+## 2. Implemented Features (Milestones 1 & 2)
+- **Authentication (Club & Fan roles):** Role-based login against separate `CLUB` and `FAN` tables, Werkzeug password hashing, Flask session auth, server-side ownership checks, and CSRF protection on all `POST` forms.
+- **Feature 1 — Player Contracts and Salary Payments (Club only):**
+  - View the club's current active roster (with SQL-calculated age `TIMESTAMPDIFF`), search by name, filter by position, and inspect scheduled/historical contracts.
+  - Register a new `PLAYER` and initial `CONTRACT` together in one atomic transaction.
+  - Create subsequent non-overlapping contracts for existing club-linked players, extend active contracts (renewal), end in-force contracts early (`end_date = CURDATE()`, `status = 'Ended'`), and view contracts expiring within 30 days.
+  - Record monthly salary payments (`SALARY_PAYMENT` weak entity with composite PK `(contract_id, salary_month)`), always copying the agreed rate from MySQL and preventing duplicate months.
+- **Feature 2 — Training and Attendance (Club only):**
+  - Schedule single-day training sessions with same-club time-overlap prevention (back-to-back sessions and cross-club simultaneous sessions allowed).
+  - Open historical attendance sheets using `CONTRACT` dates covering `session_date` + `LEFT JOIN ATTENDS`, and save batches atomically using MySQL upsert.
+  - View per-player attendance reports with optional date-range filtering, conditional aggregation, `Unmarked` visibility, and `attended = Present + Late` percentage (`N/A` when `marked = 0`).
+- **Feature 4 — Match Fixtures and Results (Club + Fan):** Friendly match requests (`Pending` / `Accepted` / `Rejected`), incoming request responses, club matches split into Upcoming / Awaiting Results / Completed, home-club score recording (including `0-0`), and fan fixture/result views.
+- **Feature 7 — Club Following and Fan Feed (Fan):** Explore/search clubs (`LIKE`), follow/unfollow via `FOLLOWS`, and a duplicate-free personalized Fan Feed (`EXISTS`).
+- **Feature 8 — Match Ticket Booking (Club + Fan):** Available upcoming fixtures, row-locked booking transaction (`SELECT ... FOR UPDATE`), `unit_price` snapshot, booking history & pre-kickoff cancellation, and home-club ticket sales & active revenue summary.
 
-## 3. Technology Stack
-- **Backend:** Python 3, Flask (modularized cleanly into `app.py`, `auth_routes.py`, `club_routes.py`, `fan_routes.py`, `db.py`)
-- **Database:** MySQL 8.0.16+, `mysql-connector-python`, raw parameterized SQL
-- **Authentication:** Flask sessions, Werkzeug `generate_password_hash()` / `check_password_hash()`
-- **Frontend:** HTML5, CSS3, Bootstrap 5 (bundled locally for offline demonstration), Jinja2, minimal vanilla JavaScript
+## 3. Database Overview (10 Tables)
+| Milestone | Table | Primary Key | Key Relationships |
+| :--- | :--- | :--- | :--- |
+| M1 | `CLUB` | `club_id` | Parent of `` `MATCH` `` (home & away), `FOLLOWS`, `CONTRACT`, `TRAINING_SESSION` |
+| M1 | `FAN` | `fan_id` | Parent of `FOLLOWS`, `TICKET_BOOKING` |
+| M1 | `` `MATCH` `` | `match_id` | `home_club_id`, `away_club_id` → `CLUB` (`ON DELETE RESTRICT`) |
+| M1 | `FOLLOWS` | `(fan_id, club_id)` | M:N junction `FAN` ↔ `CLUB` (`ON DELETE CASCADE`) |
+| M1 | `TICKET_BOOKING` | `booking_id` | `fan_id` → `FAN`, `match_id` → `` `MATCH` `` (`ON DELETE RESTRICT`) |
+| M2 | `PLAYER` | `player_id` | Independent player entity (no `club_id`); parent of `CONTRACT`, `ATTENDS` |
+| M2 | `CONTRACT` | `contract_id` | `player_id` → `PLAYER`, `club_id` → `CLUB` (`ON DELETE RESTRICT`) |
+| M2 | `SALARY_PAYMENT` | `(contract_id, salary_month)` | Weak entity of `CONTRACT` (`ON DELETE RESTRICT`) |
+| M2 | `TRAINING_SESSION` | `session_id` | `club_id` → `CLUB` (`ON DELETE RESTRICT`) |
+| M2 | `ATTENDS` | `(player_id, session_id)` | M:N junction `PLAYER` ↔ `TRAINING_SESSION` (`ON DELETE RESTRICT`) |
 
-## 4. Project Folder Structure
+## 4. Route & File Map
 ```text
 pitchpulse/
-├── app.py                     # Flask setup, template filters, error handlers, blueprint registration
-├── auth_routes.py             # Login, logout, CSRF token helpers, and role access control
-├── club_routes.py             # Club dashboard, Feature 4 (matches/results), Feature 8 (ticket sales)
-├── fan_routes.py              # Fan dashboard/feed (Feature 7), matches (Feature 4), booking (Feature 8)
-├── db.py                      # MySQL connection and simple fetch_one/fetch_all/execute_write helpers
-├── config.example.py          # Example config template (copy to config.py)
-├── seed.py                    # Safe demonstration data seeder (requires --reset to overwrite data)
-├── requirements.txt           # Minimal Python dependencies
-├── README.md                  # Setup, startup, reset, and testing guide
-├── VIVA_GUIDE.md              # Detailed DBMS & viva preparation guide
-├── .gitignore                 # Excludes config.py, .venv, and caches
+├── app.py                 # Flask app, Jinja filters, error handlers, blueprint registration
+├── auth_routes.py         # /, /login, /logout, CSRF & check_access()
+├── club_routes.py         # /club/dashboard, /club/matches/*, /club/requests/*, /club/ticket-sales
+├── fan_routes.py          # /fan/dashboard, /fan/clubs/*, /fan/following, /fan/matches/*, /fan/bookings/*
+├── players_routes.py      # /club/players/*, /club/contracts/* (Feature 1)
+├── training_routes.py     # /club/training/* (Feature 2)
+├── db.py                  # MySQL connection & fetch_one/fetch_all/execute_write helpers
+├── config.example.py      # Copy to config.py (gitignored)
+├── seed.py                # Safe seeder (plain, --milestone2, or destructive --reset)
 ├── database/
-│   ├── schema.sql             # Non-destructive schema setup (CREATE ... IF NOT EXISTS)
-│   ├── reset_db.sql           # Explicit destructive table drop script (use only for intentional reset)
-│   └── sample_queries.sql     # Representative standalone SQL queries
-├── static/
-│   ├── css/
-│   │   ├── bootstrap.min.css  # Local Bootstrap 5 CSS (offline-ready)
-│   │   └── style.css          # Minimal custom PitchPulse styles
-│   └── js/
-│       └── bootstrap.bundle.min.js
-├── templates/
-│   ├── base.html
-│   ├── login.html
-│   ├── error.html
-│   ├── club_dashboard.html
-│   ├── fan_dashboard.html
-│   ├── create_match.html
-│   ├── match_requests.html
-│   ├── club_matches.html
-│   ├── record_result.html
-│   ├── explore_clubs.html
-│   ├── followed_clubs.html
-│   ├── matches.html
-│   ├── book_ticket.html
-│   ├── my_bookings.html
-│   └── ticket_sales.html
-└── tests/
-    └── test_pitchpulse.py     # Automated tests (runs strictly on pitchpulse_test database)
+│   ├── schema.sql         # Non-destructive 10-table schema (CREATE TABLE IF NOT EXISTS)
+│   ├── reset_db.sql       # DESTRUCTIVE: drops all 10 tables in child-before-parent order
+│   └── sample_queries.sql # Read-only representative SQL queries for all 5 features
+├── templates/             # Shared base.html + Bootstrap 5 templates per page
+├── static/                # Locally bundled Bootstrap 5 CSS/JS + custom style.css
+├── tests/test_pitchpulse.py # Automated MySQL tests (strictly on pitchpulse_test)
+└── VIVA_GUIDE.md          # Complete DBMS, SQL, backend, and viva Q&A guide
 ```
 
-## 5. First-Time Setup
-Ensure **MySQL 8.0.16 or newer** is installed and running locally (required for enforced `CHECK` constraints).
+## 5. Fresh Installation (Empty MySQL Server)
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp config.example.py config.py   # edit with your local MySQL credentials
+mysql -h 127.0.0.1 -P 3306 -u root < database/schema.sql
+python seed.py
+```
+*(Add `-p` after `-u root` if your MySQL `root` user requires a password.)*
 
-1. **Create and activate a Python virtual environment:**
-   ```bash
-   python3 -m venv .venv
-   source .venv/bin/activate
-   ```
-   *(On Windows PowerShell: `.venv\Scripts\Activate.ps1`)*
+## 6. Non-Destructive Milestone 2 Upgrade (Existing Populated Milestone 1 DB)
+Preserves all existing Milestone 1 rows (`CLUB`, `FAN`, `` `MATCH` ``, `FOLLOWS`, `TICKET_BOOKING`) and adds only the 5 new tables and their sample data:
+```bash
+mysql -h 127.0.0.1 -P 3306 -u root < database/schema.sql
+python seed.py --milestone2
+```
+- `database/schema.sql` uses `CREATE TABLE IF NOT EXISTS`, so existing tables and rows are untouched (note: it does not alter columns on already-existing tables).
+- `python seed.py --milestone2` locates demo clubs by email, refuses to run if any Milestone 2 table already contains data, and commits all Milestone 2 inserts in one transaction.
 
-2. **Install dependencies:**
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-3. **Create your local configuration file:**
-   ```bash
-   cp config.example.py config.py
-   ```
-   Edit `config.py` with your local MySQL credentials (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME="pitchpulse"`, `TEST_DB_NAME="pitchpulse_test"`, `SECRET_KEY`). `config.py` is listed in `.gitignore`.
-
-4. **Initialize the database tables (non-destructive):**
-   ```bash
-   mysql -h 127.0.0.1 -P 3306 -u root -p < database/schema.sql
-   ```
-   *(Omit `-p` if your local MySQL `root` user has no password. `database/schema.sql` uses `CREATE ... IF NOT EXISTS` and will not drop existing tables.)*
-
-5. **Seed initial demonstration data:**
-   ```bash
-   python seed.py
-   ```
-   *(If the database already has data, `seed.py` automatically aborts to protect existing records.)*
-
-## 6. Normal Startup (Everyday Use)
-Once first-time setup is complete, start the app directly without re-running `schema.sql` or `seed.py`:
+## 7. Normal Startup (Everyday Use)
 ```bash
 source .venv/bin/activate
 python app.py
 ```
-Open **http://127.0.0.1:5000** in your browser. Your existing data in `pitchpulse` is preserved across restarts.
+Open **http://127.0.0.1:5000** in your browser.
 
-## 7. Intentional Database Reset (Destructive)
-Only perform these steps if you **intentionally** want to wipe all existing data in `pitchpulse` and restore fresh demo rows:
-
-- **Option A — Reset rows only (keep existing table structure):**
-  ```bash
-  python seed.py --reset
-  ```
-- **Option B — Full table drop and rebuild:**
-  ```bash
-  mysql -h 127.0.0.1 -P 3306 -u root -p < database/reset_db.sql
-  mysql -h 127.0.0.1 -P 3306 -u root -p < database/schema.sql
-  python seed.py
-  ```
-
-## 8. Running Automated Tests (Isolated `pitchpulse_test` Database)
-Automated tests run exclusively against the separate **`pitchpulse_test`** database (`TEST_DB_NAME` in `config.py`). They **never** modify or reset your main `pitchpulse` database:
+## 8. Isolated Automated Testing (`pitchpulse_test`)
+Automated tests run **strictly** against `pitchpulse_test` (`TEST_DB_NAME` in `config.py`) and explicitly abort if `TEST_DB_NAME` is misconfigured or matches `DB_NAME`. Your main `pitchpulse` database is never modified:
 ```bash
 python tests/test_pitchpulse.py
 ```
-This verifies all 45 functional scenarios, numeric type boundary validation (`DECIMAL(10,2)` and `INT UNSIGNED`), `seed.py` non-destructive protection, 10-thread simultaneous ticket booking (`SELECT ... FOR UPDATE`), and direct MySQL `CHECK`, `PRIMARY KEY`, and `FOREIGN KEY` constraints.
 
-## 9. Demonstration Login Credentials
-All pre-seeded demo accounts share the password: **`password123`**
+## 9. DESTRUCTIVE: Intentional Full Database Reset
+> **WARNING — DESTRUCTIVE COMMANDS:** The commands below **permanently delete all data** in `pitchpulse`. Only run them when you intentionally want to wipe everything and start fresh.
 
-| Role | Name | Email | Notable Seeded State |
-| :--- | :--- | :--- | :--- |
-| Club | Barcelona | `barcelona@example.com` | 1 incoming pending request, 1 past match awaiting result, active & cancelled home ticket bookings |
-| Club | Real Madrid | `realmadrid@example.com` | Outgoing pending request to Barcelona, limited-seat upcoming home match (3 remaining) |
-| Club | Liverpool | `liverpool@example.com` | Sold-out upcoming home match (10/10), completed `0-0` draw |
-| Club | Manchester City | `mancity@example.com` | Outgoing pending request to Arsenal |
-| Club | Arsenal | `arsenal@example.com` | Incoming pending request from Man City, upcoming home match with `0` bookings |
-| Club | Bayern Munich | `bayern@example.com` | Outgoing rejected match request |
-| Fan | Dhrubo | `dhrubo@example.com` | Follows Barcelona, Real Madrid, Liverpool (follows **both** clubs in Match #4, proving no duplicate feed entries) |
-| Fan | Aisha Rahman | `fan2@example.com` | Follows Arsenal & Man City; has both active and cancelled bookings |
-| Fan | Rafiq Islam | `fan3@example.com` | Follows **no** clubs (demonstrates empty fan feed prompt) |
+- **Wipe all 10 tables' rows and re-seed fresh demo data:**
+  ```bash
+  python seed.py --reset
+  ```
+- **Drop all 10 tables, rebuild schema, and re-seed:**
+  ```bash
+  mysql -h 127.0.0.1 -P 3306 -u root < database/reset_db.sql
+  mysql -h 127.0.0.1 -P 3306 -u root < database/schema.sql
+  python seed.py
+  ```
 
-## 10. Suggested Project Demonstration Sequence
-1. **Login & Access Control:** Try an invalid password/role, then log in as **Barcelona** (`barcelona@example.com`). Show that visiting `/fan/bookings` returns `403`.
-2. **Club Dashboard & Requests:** Show the pending incoming request from Real Madrid on **Match Requests**, accept it, and create a new match request on **Create Match**.
-3. **Record Result:** Open **My Matches**, show the 3 sections (Upcoming, Awaiting Results, Completed including a `0-0` draw), and record a score for the awaiting past match.
-4. **Club Ticket Sales:** Open **Ticket Sales** and explain how `LEFT JOIN`, `SUM`, `COALESCE`, and `GROUP BY` exclude cancelled bookings (`$600.00` active revenue for Match #4, excluding the 2 cancelled tickets).
-5. **Fan Feed & Following:** Log out and log in as **Rafiq Islam** (`fan3@example.com`) to show the empty-feed state, search and follow a club in **Explore Clubs**, then log in as **Dhrubo** (`dhrubo@example.com`) to show Barcelona vs Real Madrid appearing only once in the personalized feed.
-6. **Ticket Booking & Cancellation:** Go to **Matches**, notice the **Sold Out** Liverpool vs Man City match, book tickets on Real Madrid vs Bayern Munich, show **My Bookings** (`quantity * unit_price`), cancel a booking, and show remaining seats increasing automatically.
-
-## 11. Manual Testing Checklist
-- [ ] Club login, fan login, wrong password, wrong role, logout, unauthorized access (`403` / redirect)
-- [ ] Create valid match request; reject same club, past date, negative/overflow/`>2` decimal price, zero/overflow capacity, duplicate pending/accepted match
-- [ ] Accept/reject incoming request as away club; block unauthorized club and already-processed requests
-- [ ] Record match score as home club after kickoff (including `0-0`); reject negative scores and pre-kickoff results
-- [ ] Search clubs (`LIKE`), follow, duplicate follow handled gracefully, unfollow, personalized feed without duplicates, empty feed state
-- [ ] Book tickets, reject `0`/negative/overflow/over-capacity/sold-out/past/pending/rejected bookings, cancel own booking, block cancelling another fan's booking, verify availability & active revenue exclude cancelled tickets
+## 10. Demonstration Login Credentials
+All demo accounts use password **`password123`**:
+- **Clubs:** `barcelona@example.com` (rich Milestone 1 + 2 data: expiring/active/ended/scheduled contracts, payments, 5 past sessions including 1 unmarked + 1 future session), `realmadrid@example.com` (3 players, expiring contract, past & future sessions), `liverpool@example.com`, `mancity@example.com`, `arsenal@example.com`, `bayern@example.com`
+- **Fans:** `dhrubo@example.com`, `fan2@example.com`, `fan3@example.com`

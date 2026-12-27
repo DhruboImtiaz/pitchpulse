@@ -36,6 +36,34 @@
     </div>
 </div>
 
+<div class="row g-3 mb-4">
+    <div class="col-md-6">
+        <div class="card shadow-sm stat-card">
+            <div class="card-body">
+                <div class="text-muted small">Contracts Expiring Within 30 Days</div>
+                <div class="stat-value">{{ expiring_contracts_count }}</div>
+                <a href="{{ url_for('players.list_contracts', filter='expiring') }}" class="small text-success text-decoration-none">View expiring contracts &rarr;</a>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="card shadow-sm stat-card">
+            <div class="card-body">
+                <div class="text-muted small">Next Training Session</div>
+                {% if next_training %}
+                    <div class="fw-bold text-dark mt-1">
+                        {{ next_training.session_date }} &middot; {{ next_training.start_time | format_time }}&ndash;{{ next_training.end_time | format_time }}
+                    </div>
+                    <div class="small text-muted">{{ next_training.location }} &mdash; {{ next_training.focus }}</div>
+                {% else %}
+                    <div class="fw-semibold text-muted mt-1">No upcoming training scheduled</div>
+                {% endif %}
+                <a href="{{ url_for('training.list_sessions') }}" class="small text-success text-decoration-none">Manage training &rarr;</a>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="card shadow-sm">
     <div class="card-header bg-white fw-semibold">Upcoming Confirmed Matches</div>
     <div class="card-body p-0">

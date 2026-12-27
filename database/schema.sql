@@ -1,9 +1,13 @@
 -- ============================================================
--- PitchPulse Database Schema (Safe First-Time Initialization)
+-- PitchPulse Database Schema (Safe Initialization & Upgrade)
 -- DBMS: MySQL 8.0.16+ (InnoDB, utf8mb4)
--- Tables: CLUB, FAN, `MATCH`, FOLLOWS, TICKET_BOOKING
+-- Tables (10 total):
+--   Milestone 1: CLUB, FAN, `MATCH`, FOLLOWS, TICKET_BOOKING
+--   Milestone 2: PLAYER, CONTRACT, SALARY_PAYMENT, TRAINING_SESSION, ATTENDS
 --
 -- This script is non-destructive (uses CREATE ... IF NOT EXISTS).
+-- Running it on an existing Milestone 1 database only adds the 5 missing tables
+-- without modifying or deleting existing tables or rows.
 -- To intentionally wipe tables before recreating, run database/reset_db.sql first.
 -- ============================================================
 
@@ -127,4 +131,106 @@ CREATE TABLE IF NOT EXISTS TICKET_BOOKING (
             (status = 'Booked' AND cancelled_at IS NULL)
             OR (status = 'Cancelled' AND cancelled_at IS NOT NULL)
         )
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+-- 6. PLAYER
+-- Stores individual football players independently of clubs.
+-- Age is derived from date_of_birth rather than stored.
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS PLAYER (
+    player_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    name VARCHAR(100) NOT NULL,
+    date_of_birth DATE NOT NULL,
+    position VARCHAR(30) NOT NULL,
+    PRIMARY KEY (player_id),
+    CONSTRAINT chk_player_position
+        CHECK (position IN ('Goalkeeper', 'Defender', 'Midfielder', 'Forward'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+-- 7. CONTRACT
+-- Links a PLAYER to a CLUB for an inclusive period [start_date, end_date].
+-- Preserves full contract history across clubs, renewals, and endings.
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS CONTRACT (
+    contract_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    start_date DATE NOT NULL,
+    end_date DATE NOT NULL,
+    monthly_salary DECIMAL(10, 2) NOT NULL,
+    jersey_no TINYINT UNSIGNED NOT NULL,
+    status ENUM('Active', 'Ended') NOT NULL DEFAULT 'Active',
+    player_id INT UNSIGNED NOT NULL,
+    club_id INT UNSIGNED NOT NULL,
+    PRIMARY KEY (contract_id),
+    CONSTRAINT fk_contract_player
+        FOREIGN KEY (player_id) REFERENCES PLAYER(player_id)
+        ON DELETE RESTRICT,
+    CONSTRAINT fk_contract_club
+        FOREIGN KEY (club_id) REFERENCES CLUB(club_id)
+        ON DELETE RESTRICT,
+    CONSTRAINT chk_contract_dates
+        CHECK (end_date >= start_date),
+    CONSTRAINT chk_contract_monthly_salary
+        CHECK (monthly_salary > 0),
+    CONSTRAINT chk_contract_jersey_no
+        CHECK (jersey_no BETWEEN 1 AND 99)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+-- 8. SALARY_PAYMENT
+-- Weak entity identified by (contract_id, salary_month).
+-- salary_month is always stored as the first day of that calendar month.
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS SALARY_PAYMENT (
+    contract_id INT UNSIGNED NOT NULL,
+    salary_month DATE NOT NULL,
+    amount DECIMAL(10, 2) NOT NULL,
+    paid_on DATE NOT NULL,
+    PRIMARY KEY (contract_id, salary_month),
+    CONSTRAINT fk_salary_payment_contract
+        FOREIGN KEY (contract_id) REFERENCES CONTRACT(contract_id)
+        ON DELETE RESTRICT,
+    CONSTRAINT chk_salary_payment_first_day
+        CHECK (DAYOFMONTH(salary_month) = 1),
+    CONSTRAINT chk_salary_payment_amount
+        CHECK (amount > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+-- 9. TRAINING_SESSION
+-- Stores single-day training sessions scheduled by a club.
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS TRAINING_SESSION (
+    session_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    session_date DATE NOT NULL,
+    start_time TIME NOT NULL,
+    end_time TIME NOT NULL,
+    location VARCHAR(150) NOT NULL,
+    focus VARCHAR(100) NOT NULL,
+    club_id INT UNSIGNED NOT NULL,
+    PRIMARY KEY (session_id),
+    CONSTRAINT fk_training_session_club
+        FOREIGN KEY (club_id) REFERENCES CLUB(club_id)
+        ON DELETE RESTRICT,
+    CONSTRAINT chk_training_session_times
+        CHECK (end_time > start_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+-- 10. ATTENDS
+-- Junction table resolving Many-to-Many between PLAYER and TRAINING_SESSION.
+-- Absence of a row means Unmarked (distinct from Absent).
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS ATTENDS (
+    player_id INT UNSIGNED NOT NULL,
+    session_id INT UNSIGNED NOT NULL,
+    attendance_status ENUM('Present', 'Absent', 'Late') NOT NULL,
+    PRIMARY KEY (player_id, session_id),
+    CONSTRAINT fk_attends_player
+        FOREIGN KEY (player_id) REFERENCES PLAYER(player_id)
+        ON DELETE RESTRICT,
+    CONSTRAINT fk_attends_session
+        FOREIGN KEY (session_id) REFERENCES TRAINING_SESSION(session_id)
+        ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

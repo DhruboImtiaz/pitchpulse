@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}Players - PitchPulse{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+    <h1 class="h3 page-title mb-0">Club Players &amp; Roster</h1>
+    <div class="d-flex gap-2">
+        <a href="{{ url_for('players.list_contracts') }}" class="btn btn-outline-success btn-sm">All Contracts</a>
+        <a href="{{ url_for('players.list_contracts', filter='expiring') }}" class="btn btn-outline-warning btn-sm">Expiring Soon</a>
+        <a href="{{ url_for('players.register_player') }}" class="btn btn-pitch btn-sm">+ Register Player</a>
+    </div>
+</div>
+
+<div class="card shadow-sm mb-4">
+    <div class="card-body">
+        <form method="get" action="{{ url_for('players.players_list') }}" class="row g-2 align-items-center">
+            <div class="col-md-5">
+                <input
+                    type="text"
+                    name="search"
+                    class="form-control"
+                    value="{{ search_text }}"
+                    placeholder="Search player by name..."
+                >
+            </div>
+            <div class="col-md-4">
+                <select name="position" class="form-select">
+                    <option value="">All Positions</option>
+                    {% for pos in positions %}
+                        <option value="{{ pos }}" {% if position_filter == pos %}selected{% endif %}>{{ pos }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-auto">
+                <button type="submit" class="btn btn-pitch">Filter</button>
+                {% if search_text or position_filter %}
+                    <a href="{{ url_for('players.players_list') }}" class="btn btn-outline-secondary">Clear</a>
+                {% endif %}
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="card shadow-sm mb-4">
+    <div class="card-header bg-white fw-semibold">Current Active Roster</div>
+    <div class="card-body p-0">
+        {% if roster %}
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Jersey</th>
+                            <th>Player Name</th>
+                            <th>Age</th>
+                            <th>Position</th>
+                            <th>Contract Ends</th>
+                            <th class="text-end">Monthly Salary</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for p in roster %}
+                            <tr>
+                                <td><strong>#{{ p.jersey_no }}</strong></td>
+                                <td><strong>{{ p.name }}</strong></td>
+                                <td>{{ p.age }}</td>
+                                <td>{{ p.position }}</td>
+                                <td>{{ p.end_date }}</td>
+                                <td class="text-end">${{ p.monthly_salary | format_money }}</td>
+                                <td>
+                                    <div class="d-flex gap-1 flex-wrap">
+                                        <a href="{{ url_for('players.contract_payments', contract_id=p.contract_id) }}" class="btn btn-outline-success btn-sm">Payments</a>
+                                        <a href="{{ url_for('players.renew_contract', contract_id=p.contract_id) }}" class="btn btn-outline-secondary btn-sm">Renew</a>
+                                    </div>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="p-4 text-muted">No players match your current active roster filters.</div>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-header bg-white fw-semibold">Scheduled &amp; Historical Contracts</div>
+    <div class="card-body p-0">
+        {% if other_contracts %}
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Player Name</th>
+                            <th>Age</th>
+                            <th>Position</th>
+                            <th>Jersey</th>
+                            <th>Period</th>
+                            <th>State</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for c in other_contracts %}
+                            <tr>
+                                <td><strong>{{ c.name }}</strong></td>
+                                <td>{{ c.age }}</td>
+                                <td>{{ c.position }}</td>
+                                <td>#{{ c.jersey_no }}</td>
+                                <td>{{ c.start_date }} to {{ c.end_date }}</td>
+                                <td>
+                                    {% if c.display_state == 'Scheduled' %}
+                                        <span class="badge text-bg-info">Scheduled</span>
+                                    {% elif c.display_state == 'Expired' %}
+                                        <span class="badge text-bg-warning">Expired</span>
+                                    {% else %}
+                                        <span class="badge text-bg-secondary">Ended</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <div class="d-flex gap-1 flex-wrap">
+                                        <a href="{{ url_for('players.contract_payments', contract_id=c.contract_id) }}" class="btn btn-outline-success btn-sm">Payments</a>
+                                        <a href="{{ url_for('players.create_subsequent_contract', player_id=c.player_id) }}" class="btn btn-pitch btn-sm">New Contract</a>
+                                    </div>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="p-4 text-muted">No scheduled or historical contracts found.</div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

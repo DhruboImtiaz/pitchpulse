@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Renew Contract - PitchPulse{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-6">
+        <div class="card shadow-sm">
+            <div class="card-body p-4">
+                <h1 class="h4 page-title mb-2">Renew Contract #{{ contract.contract_id }}</h1>
+                <div class="bg-light border rounded p-3 mb-4 small">
+                    <div><strong>Player:</strong> {{ contract.player_name }} ({{ contract.player_position }})</div>
+                    <div><strong>Current Period:</strong> {{ contract.start_date }} to {{ contract.end_date }}</div>
+                    <div><strong>Jersey:</strong> #{{ contract.jersey_no }} &middot; <strong>Salary:</strong> ${{ contract.monthly_salary | format_money }}/month</div>
+                </div>
+
+                <p class="small text-muted">
+                    Renewal extends this contract's end date while keeping its ID, start date, salary, jersey number, and salary payment history intact. To change financial terms after expiry, create a new non-overlapping contract instead.
+                </p>
+
+                <form method="post" action="{{ url_for('players.renew_contract', contract_id=contract.contract_id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+                    <div class="mb-4">
+                        <label for="new_end_date" class="form-label fw-semibold">New End Date (must be after {{ contract.end_date }})</label>
+                        <input
+                            id="new_end_date"
+                            name="new_end_date"
+                            type="date"
+                            class="form-control"
+                            value="{{ new_end_date }}"
+                            required
+                        >
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button type="submit" class="btn btn-pitch">Extend Contract</button>
+                        <a href="{{ url_for('players.list_contracts') }}" class="btn btn-outline-secondary">Cancel</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
