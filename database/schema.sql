@@ -1,10 +1,11 @@
 -- ============================================================
 -- PitchPulse Database Schema (Safe Initialization & Upgrade)
 -- DBMS: MySQL 8.0.16+ (InnoDB, utf8mb4)
--- Tables (12 total):
+-- Tables (17 total):
 --   Milestone 1: CLUB, FAN, `MATCH`, FOLLOWS, TICKET_BOOKING
 --   Milestone 2: PLAYER, CONTRACT, SALARY_PAYMENT, TRAINING_SESSION, ATTENDS
 --   Milestone 3: AVAILABILITY_RECORD, PLAYS_IN
+--   Milestone 4: SHORTLISTS, TRANSFER_OFFER, PRODUCT, `ORDER`, ORDER_ITEM
 --
 -- This script is non-destructive (uses CREATE ... IF NOT EXISTS).
 -- Running it on an existing database only adds missing tables
@@ -317,4 +318,85 @@ CREATE TABLE IF NOT EXISTS PLAYS_IN (
             OR minutes_played > 0
             OR (goals = 0 AND assists = 0 AND yellow_cards = 0 AND red_cards = 0)
         )
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 13. Each club keeps one private scouting note per player.
+CREATE TABLE IF NOT EXISTS SHORTLISTS (
+    club_id INT UNSIGNED NOT NULL,
+    player_id INT UNSIGNED NOT NULL,
+    added_on DATE NOT NULL,
+    priority ENUM('High', 'Medium', 'Low') NOT NULL DEFAULT 'Medium',
+    note VARCHAR(255) NULL,
+    trial_date DATE NULL,
+    trial_result VARCHAR(255) NULL,
+    PRIMARY KEY (club_id, player_id),
+    FOREIGN KEY (club_id) REFERENCES CLUB(club_id) ON DELETE CASCADE,
+    FOREIGN KEY (player_id) REFERENCES PLAYER(player_id) ON DELETE CASCADE,
+    CONSTRAINT chk_trial_date CHECK (trial_result IS NULL OR trial_date IS NOT NULL)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 14. Offer decisions do not change a player contract.
+CREATE TABLE IF NOT EXISTS TRANSFER_OFFER (
+    offer_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    offer_date DATE NOT NULL,
+    transfer_fee DECIMAL(12,2) NOT NULL,
+    status ENUM('Pending', 'Accepted', 'Rejected') NOT NULL DEFAULT 'Pending',
+    responded_on DATE NULL,
+    player_id INT UNSIGNED NOT NULL,
+    buying_club_id INT UNSIGNED NOT NULL,
+    selling_club_id INT UNSIGNED NOT NULL,
+    PRIMARY KEY (offer_id),
+    FOREIGN KEY (player_id) REFERENCES PLAYER(player_id) ON DELETE RESTRICT,
+    FOREIGN KEY (buying_club_id) REFERENCES CLUB(club_id) ON DELETE RESTRICT,
+    FOREIGN KEY (selling_club_id) REFERENCES CLUB(club_id) ON DELETE RESTRICT,
+    CONSTRAINT chk_transfer_clubs CHECK (buying_club_id <> selling_club_id),
+    CONSTRAINT chk_transfer_fee CHECK (transfer_fee >= 0),
+    CONSTRAINT chk_offer_response CHECK (
+        (status = 'Pending' AND responded_on IS NULL)
+        OR (status <> 'Pending' AND responded_on IS NOT NULL AND responded_on >= offer_date)
+    )
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 15. Each product row holds the stock for a single size.
+CREATE TABLE IF NOT EXISTS PRODUCT (
+    product_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    name VARCHAR(100) NOT NULL,
+    category ENUM('Jersey', 'Scarf', 'Cap', 'Other') NOT NULL,
+    size VARCHAR(20) NOT NULL,
+    price DECIMAL(10,2) NOT NULL,
+    stock_qty INT UNSIGNED NOT NULL,
+    club_id INT UNSIGNED NOT NULL,
+    PRIMARY KEY (product_id),
+    FOREIGN KEY (club_id) REFERENCES CLUB(club_id) ON DELETE RESTRICT,
+    CONSTRAINT chk_product_price CHECK (price > 0),
+    CONSTRAINT chk_product_name CHECK (CHAR_LENGTH(TRIM(name)) > 0),
+    CONSTRAINT chk_product_size CHECK (CHAR_LENGTH(TRIM(size)) > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 16. The order total is calculated from the item rows.
+CREATE TABLE IF NOT EXISTS `ORDER` (
+    order_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    order_date DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    status ENUM('Placed', 'Shipped', 'Delivered') NOT NULL DEFAULT 'Placed',
+    fan_id INT UNSIGNED NOT NULL,
+    PRIMARY KEY (order_id),
+    FOREIGN KEY (fan_id) REFERENCES FAN(fan_id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 17. Item numbers restart at 1 within each order.
+CREATE TABLE IF NOT EXISTS ORDER_ITEM (
+    order_id INT UNSIGNED NOT NULL,
+    item_no INT UNSIGNED NOT NULL,
+    quantity INT UNSIGNED NOT NULL,
+    unit_price DECIMAL(10,2) NOT NULL,
+    custom_name VARCHAR(30) NULL,
+    custom_number TINYINT UNSIGNED NULL,
+    product_id INT UNSIGNED NOT NULL,
+    PRIMARY KEY (order_id, item_no),
+    FOREIGN KEY (order_id) REFERENCES `ORDER`(order_id) ON DELETE RESTRICT,
+    FOREIGN KEY (product_id) REFERENCES PRODUCT(product_id) ON DELETE RESTRICT,
+    CONSTRAINT chk_item_no CHECK (item_no > 0),
+    CONSTRAINT chk_item_quantity CHECK (quantity > 0),
+    CONSTRAINT chk_item_price CHECK (unit_price > 0),
+    CONSTRAINT chk_custom_number CHECK (custom_number IS NULL OR custom_number BETWEEN 1 AND 99)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

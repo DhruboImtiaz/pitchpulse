@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Transfer Offers - PitchPulse{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 page-title mb-0">Transfer Offers</h1>
+    <a class="btn btn-pitch" href="{{ url_for('scouting.scouting') }}">Scout players</a>
+</div>
+<p class="text-muted">Accepting an offer rejects other pending bids for the same contract. Contract dates and wages remain unchanged.</p>
+<div class="card shadow-sm">
+    <div class="table-responsive">
+        <table class="table align-middle mb-0">
+            <thead class="table-light">
+                <tr><th>Offer</th><th>Player</th><th>Buyer</th><th>Seller</th><th>Fee</th><th>Decision</th></tr>
+            </thead>
+            <tbody>
+                {% for offer in offers %}
+                {% set incoming = offer.selling_club_id == club_id %}
+                <tr>
+                    <td><strong>{{ 'Incoming' if incoming else 'Sent' }}</strong><br>{{ offer.offer_date }}</td>
+                    <td>{{ offer.player }}</td>
+                    <td>{{ offer.buyer }}</td>
+                    <td>{{ offer.seller }}</td>
+                    <td>${{ offer.transfer_fee | format_money }}</td>
+                    <td>
+                        {% if offer.status == 'Pending' and not offer.contract_id %}
+                            Contract ended
+                        {% elif offer.status == 'Pending' and incoming %}
+                            <form method="post" action="{{ url_for('scouting.respond_to_offer', offer_id=offer.offer_id) }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                <button class="btn btn-pitch btn-sm" name="decision" value="Accepted">Accept</button>
+                                <button class="btn btn-outline-danger btn-sm" name="decision" value="Rejected">Reject</button>
+                            </form>
+                        {% else %}
+                            <strong>{{ offer.status }}</strong><br>{{ offer.responded_on or '' }}
+                        {% endif %}
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6" class="p-4 text-muted">You have no transfer offers yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

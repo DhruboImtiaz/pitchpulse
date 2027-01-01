@@ -8,6 +8,8 @@ Each Blueprint groups related URLs. Start with a route in one of these files.
   training_routes.py      training and attendance (2)
   availability_routes.py  injury and player availability (3)
   squad_routes.py         squad selection, performance and stats (5)
+  scouting_routes.py      scouting, trials and transfers (6)
+  shop_routes.py          merchandise and jersey orders (9)
 """
 
 from datetime import date, datetime, time, timedelta
@@ -21,6 +23,8 @@ from availability_routes import availability_bp
 from club_routes import club_bp
 from fan_routes import fan_bp
 from players_routes import players_bp
+from scouting_routes import scouting_bp
+from shop_routes import shop_bp
 from squad_routes import squad_bp
 from training_routes import training_bp
 
@@ -34,6 +38,8 @@ app.register_blueprint(players_bp)
 app.register_blueprint(training_bp)
 app.register_blueprint(availability_bp)
 app.register_blueprint(squad_bp)
+app.register_blueprint(scouting_bp)
+app.register_blueprint(shop_bp)
 
 
 @app.context_processor

@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Club Shop - PitchPulse{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 page-title mb-0">Club Shop</h1>
+    <a class="btn btn-outline-secondary" href="{{ url_for('shop.club_orders') }}">Manage orders</a>
+</div>
+<div class="card shadow-sm p-3 mb-4">
+    <h2 class="h5">List a product</h2>
+    <form method="post" class="row g-2 align-items-end">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="col-md-3">
+            <label class="form-label" for="name">Product name</label>
+            <input class="form-control" id="name" name="name" maxlength="100" value="{{ form.name }}" required>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label" for="category">Category</label>
+            <select class="form-select" id="category" name="category">
+                {% for category in categories %}
+                <option {% if form.category == category %}selected{% endif %}>{{ category }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label" for="size">Size</label>
+            <input class="form-control" id="size" name="size" maxlength="20" value="{{ form.size }}" placeholder="M or One size" required>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label" for="price">Price ($)</label>
+            <input class="form-control" id="price" name="price" type="number" min="0.01" max="99999999.99" step="0.01" value="{{ form.price }}" required>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label" for="stock_qty">Initial stock</label>
+            <input class="form-control" id="stock_qty" name="stock_qty" type="number" min="0" max="4294967295" value="{{ form.stock_qty }}" required>
+        </div>
+        <div class="col-md-1"><button class="btn btn-pitch w-100">Add</button></div>
+    </form>
+</div>
+<div class="card shadow-sm p-3">
+    <h2 class="h5">Inventory</h2>
+    {% for product in products %}
+    <form class="row g-2 border-top py-3 align-items-end" method="post" action="{{ url_for('shop.update_product', product_id=product.product_id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="col-md-4">
+            <strong>{{ product.name }}</strong><br>{{ product.category }} · {{ product.size }}
+        </div>
+        <div class="col-md-2 py-2">{{ product.stock_qty }} in stock</div>
+        <div class="col-md-2">
+            <label class="form-label" for="price_{{ product.product_id }}">Price ($)</label>
+            <input class="form-control" id="price_{{ product.product_id }}" type="number" name="price"
+                   min="0.01" max="99999999.99" step="0.01" value="{{ product.price }}" required>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label" for="extra_{{ product.product_id }}">Add units</label>
+            <input class="form-control" id="extra_{{ product.product_id }}" type="number" name="add_stock"
+                   min="0" max="{{ 4294967295 - product.stock_qty }}" value="0" required>
+        </div>
+        <div class="col-md-2"><button class="btn btn-outline-success">Update</button></div>
+    </form>
+    {% else %}
+    <p class="text-muted mb-0">List your first product above. Add each size separately.</p>
+    {% endfor %}
+</div>
+{% endblock %}

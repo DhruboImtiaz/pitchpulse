@@ -1,12 +1,14 @@
 # PitchPulse — DBMS Viva Preparation Guide
 
+For the final two features, open [Scouting and transfers](#p-scouting-and-transfers) and [Merchandise and jersey orders](#q-merchandise-and-jersey-orders).
+
 For features 3 and 5, start with [the club walkthrough](#m-how-availability-and-squad-selection-connect). For features 4, 7 and 8, start with [One match, three features](MATCH_FLOW.md). It connects the HTML forms, Flask routes and MySQL queries in demo order.
 
 ---
 
 ## A. Database Design Explanation
 
-PitchPulse uses **12 tables**. Sections A–F cover the five used for matches, following and tickets. Sections G–K cover the five used for players, contracts, salary payments, training and attendance. Sections L–O cover the two tables for player availability and match performance.
+PitchPulse uses **17 tables**. Sections A–F cover the five used for matches, following and tickets. Sections G–K cover the five used for players, contracts, salary payments, training and attendance. Sections L–O cover the two tables for player availability and match performance. Sections P and Q cover the five tables for scouting, offers, products and orders.
 
 ### Table-by-Table Breakdown
 
@@ -607,3 +609,70 @@ Suppose the club selects player 42 as a forward. [match_squad.html](templates/ma
 3. **Compare Barcelona Players & Enter Real Madrid Performance:**
    - Open **Player Stats** → compare **Pedri Gonzalez** vs **Ronald Araujo** (from the completed Barcelona `2-1` Real Madrid fixture: Pedri has 1 start, 90 min, 2 goals; Araujo has 1 sub appearance, 20 min, 1 assist, 1 yellow).
    - Log out and log in as **Real Madrid** (`realmadrid@example.com` / `password123`) → open **My Matches** → click **Performance** on the completed **Barcelona 2–1 Real Madrid** fixture → enter stats for Courtois (`90, 0, 0, 0, 0`), Bellingham (`90, 1, 0, 1, 0`), and Vinicius (`0, 0, 0, 0, 0` as unused sub) → save, then open **Player Stats** to show updated Madrid totals (Vinicius = 0 appearances) and verify the official `2-1` score was never changed.
+
+---
+
+## P. Scouting and transfers
+
+**Demo.** Log in as Barcelona. Open **Scouting → Search Players**, search for Bellingham and click **Shortlist**. Choose High, enter today's trial date and write “Good passing”. Save and send a $250,000 offer. Log in as Real Madrid and open **Scouting → Transfer Offers**. Reject the first offer. Send a new offer as Barcelona and accept it as Madrid. The first decision stays in the history.
+
+### Follow the requests
+
+Open [scouting_routes.py](scouting_routes.py) alongside [scouting.html](templates/scouting.html), [trial.html](templates/trial.html) and [transfers.html](templates/transfers.html). Each route checks that the user is a club. A POST also checks the form's CSRF token.
+
+| What I click | Route and function | Database work |
+|---|---|---|
+| Search | `GET /club/scouting` in `scouting()` | Read players and their current clubs. Search by name, position or club using `LIKE`. |
+| Save to shortlist | `POST /club/scouting/<player_id>` in `shortlist_player()` | Insert one row or update the existing trial and notes for this club and player. |
+| Remove | `POST /club/scouting/<player_id>/remove` in `remove_player()` | Delete only this club's shortlist entry. Existing offers remain. |
+| Send offer | `POST /club/scouting/<player_id>/offer` in `send_offer()` | `create_offer()` finds the current seller from the contract and inserts a pending offer. |
+| Transfer Offers | `GET /club/transfers` in `transfers()` | Select the offers where the logged-in club is buyer or seller. |
+| Accept or Reject | `POST /club/transfers/<offer_id>/respond` in `respond_to_offer()` | Check the seller and current contract. Set the decision and response date for a pending offer. |
+
+**What I would say in the viva**
+
+> My club ID comes from the login session. When I shortlist a player, MySQL uses the club ID and player ID together. If I save a different result later, it updates the same row and keeps the original date. Another club can shortlist the same player independently.
+
+**Why use LEFT JOIN for scouting?** A player without a current contract or a shortlist entry still appears in search. A free agent can be shortlisted. A transfer offer needs a selling club.
+
+**Why join CLUB twice?** A transfer has two different roles. The aliases `buyer` and `seller` give the two names in one result.
+
+**Why lock the contract?** If two requests arrive together for the same player, one waits while the other checks and saves. A club cannot send two pending offers for the same player and seller. After rejection it can send a new offer. Acceptance closes competing pending bids for that contract in the same transaction.
+
+**What changes after acceptance?** Only the offer decisions and response dates. The feature list asks for the clubs' responses. Salary, jersey number and contract dates belong to Feature 1. A pending bid from an ended contract can no longer be accepted.
+
+## Q. Merchandise and jersey orders
+
+**Demo.** In a fresh database, Barcelona already has a medium home jersey at $65 and a scarf at $15.50. On an upgraded database, use **Club Shop → Products** to add them with stock 5 and 10. Log in as a fan, open **Shop**, choose two jerseys with the print NOVA and number 10, and one scarf. Place the order and check **My Orders**.
+
+| Item | Before | Ordered | Remaining | Price at checkout | Line total |
+|---|---:|---:|---:|---:|---:|
+| Jersey | 5 | 2 | 3 | $65.00 | $130.00 |
+| Scarf | 10 | 1 | 9 | $15.50 | $15.50 |
+
+The order total is **$145.50**. Return as Barcelona, change the jersey price to $75 and add two units. The current stock becomes five. The old order still shows $145.50. Open **Club Shop → Club Orders**, mark it shipped and then delivered. The fan sees each change in **My Orders**.
+
+### Follow the requests
+
+Open [shop_routes.py](shop_routes.py) alongside [products.html](templates/products.html), [shop.html](templates/shop.html) and [orders.html](templates/orders.html).
+
+1. `products()` lists the logged-in club's products. On POST it validates the fields and inserts a product. Each size has its own row and stock count. `update_product()` adds new units to the current stock.
+2. `shop()` joins each product to its club. The page has one order form per club. A field named `quantity_12` gives the requested quantity for product 12. Jersey printing is optional. One line has one print shared by all units on that line.
+3. `place_order()` handles `POST /fan/shop/<club_id>/order`. It gets the fan ID from the session, starts a transaction and reads the club's products with `FOR UPDATE`. `read_items()` validates quantities, stock and jersey details.
+4. `save_order()` inserts one row in the order table and reads the new ID using `cursor.lastrowid`. It inserts each item and reduces the matching product's stock. The route commits once. If a database write fails, rollback reverses all the changes.
+5. `my_orders()` and `club_orders()` use `get_orders()` to display the same order from the two sides. The fan ID is on the order. The club ID is on the product. The page adds the line subtotals for each order.
+6. `advance_order()` checks the club and the current status. The only steps are **Placed → Shipped → Delivered**. An old form cannot advance the status twice. Delivery does not deduct stock again.
+
+**What I would say in the viva**
+
+> One order can contain several products. I store the fan and date once in the order table. Each order item tells me which product, how many units and what price the fan paid. The order ID connects the rows. If there is only one jersey left and two fans try to buy it, the second checkout waits, then sees the updated stock.
+
+**Why use a composite key for ORDER_ITEM?** Item 1 can exist in many orders. The pair `(order_id, item_no)` identifies one particular line. This implements the weak entity in the ER diagram.
+
+**Why use DECIMAL?** Prices and transfer fees need exact decimal values. Product prices use `DECIMAL(10,2)` and larger transfer fees use `DECIMAL(12,2)`. Both permit two fractional digits.
+
+**Why store unit_price but calculate total_amount?** The price paid is a historical fact. The total can always be calculated as `SUM(quantity * unit_price)`. The ER diagram draws it with a dashed oval.
+
+**Why the backticks in SQL?** MySQL uses ORDER and MATCH as keywords. Quoting them preserves the original table names.
+
+**What is deliberately outside the demo?** The app records orders and their progress locally. It does not process payments, contact shipping providers or change player contracts automatically.

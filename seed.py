@@ -1,6 +1,6 @@
 """Seed script to populate PitchPulse with demonstration data.
 
-First-time usage (empty database — seeds Milestone 1 + Milestone 2 + Milestone 3):
+First-time usage (empty database — seeds all four milestones):
     python seed.py
 
 Non-destructive Milestone 2 upgrade on an existing Milestone 1 database:
@@ -9,7 +9,7 @@ Non-destructive Milestone 2 upgrade on an existing Milestone 1 database:
 Non-destructive Milestone 3 upgrade on an existing Milestone 2 database:
     python seed.py --milestone3
 
-Intentional full reset (DESTRUCTIVE — deletes all 12 tables' rows and re-seeds):
+Intentional full reset (DESTRUCTIVE — deletes all 17 tables' rows and re-seeds):
     python seed.py --reset
 
 All demonstration accounts use the password: password123
@@ -41,6 +41,11 @@ MILESTONE3_TABLES_DELETE_ORDER = (
 )
 
 TABLES_IN_DELETE_ORDER = (
+    "ORDER_ITEM",
+    "`ORDER`",
+    "PRODUCT",
+    "TRANSFER_OFFER",
+    "SHORTLISTS",
     "PLAYS_IN",
     "AVAILABILITY_RECORD",
     "ATTENDS",
@@ -55,7 +60,7 @@ TABLES_IN_DELETE_ORDER = (
     "CLUB",
 )
 
-COMPOSITE_PK_TABLES = ("PLAYS_IN", "ATTENDS", "SALARY_PAYMENT", "FOLLOWS")
+COMPOSITE_PK_TABLES = ("ORDER_ITEM", "SHORTLISTS", "PLAYS_IN", "ATTENDS", "SALARY_PAYMENT", "FOLLOWS")
 
 
 def has_existing_data(cursor, tables=TABLES_IN_DELETE_ORDER):
@@ -472,7 +477,7 @@ def seed_milestone2_only(database_name=None):
 
 
 def seed_database(database_name=None, reset=False):
-    """Insert full demonstration data (Milestone 1 + Milestone 2) into the target database.
+    """Insert full demonstration data for all milestones into the target database.
 
     If existing rows are found and reset is False, refuses to overwrite data
     and returns False. Returns True when seeding succeeds.
@@ -612,6 +617,18 @@ def seed_database(database_name=None, reset=False):
 
         # 7. Milestone 3 sample data (availability records and match lineups/performance)
         insert_milestone3_data(cursor, today)
+
+        # 8. Club shops. The remaining demo steps are performed through the forms.
+        products = [
+            ("Home jersey", "Jersey", "M", "65.00", 5, club_ids["Barcelona"]),
+            ("Club scarf", "Scarf", "One size", "15.50", 10, club_ids["Barcelona"]),
+            ("Away jersey", "Jersey", "L", "60.00", 4, club_ids["Real Madrid"]),
+        ]
+        cursor.executemany(
+            "INSERT INTO PRODUCT (name, category, size, price, stock_qty, club_id) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            products,
+        )
 
         connection.commit()
         print(f"Database '{target_db}' seeded successfully! (Demo password: {DEMO_PASSWORD})")

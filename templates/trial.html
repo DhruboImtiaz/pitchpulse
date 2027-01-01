@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Shortlist - PitchPulse{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-7">
+        <form method="post" class="card p-4 shadow-sm">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <h1 class="h4 page-title">Shortlist • {{ player.name }}</h1>
+            <p class="text-muted">{{ player.position }} · Only your club can see these details.</p>
+            <label class="form-label" for="priority">Priority</label>
+            <select class="form-select mb-3" id="priority" name="priority">
+                {% for priority in priorities %}
+                <option {% if form.priority == priority %}selected{% endif %}>{{ priority }}</option>
+                {% endfor %}
+            </select>
+            <label class="form-label" for="note">Scouting note (optional)</label>
+            <textarea class="form-control mb-3" name="note" id="note" maxlength="255">{{ form.note or '' }}</textarea>
+            <label class="form-label" for="trial_date">Trial date (optional)</label>
+            <input class="form-control mb-3" type="date" id="trial_date" name="trial_date" value="{{ form.trial_date or '' }}">
+            <label class="form-label" for="trial_result">Result after the trial (optional)</label>
+            <textarea class="form-control mb-3" name="trial_result" id="trial_result" maxlength="255">{{ form.trial_result or '' }}</textarea>
+            <div class="d-flex gap-2">
+                <button class="btn btn-pitch">Save to shortlist</button>
+                <a class="btn btn-outline-secondary" href="{{ url_for('scouting.scouting') }}">Cancel</a>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

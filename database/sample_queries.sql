@@ -427,6 +427,45 @@ GROUP BY p.player_id, p.name, p.position
 ORDER BY p.name ASC;
 
 
+-- Feature 6. Barcelona's private trial list (club 1 on a fresh seed).
+SELECT p.name, s.priority, s.note, s.trial_date, s.trial_result
+FROM SHORTLISTS AS s
+JOIN PLAYER AS p ON p.player_id = s.player_id
+WHERE s.club_id = 1
+ORDER BY s.priority, p.name;
+
+-- Two aliases give the buying and selling clubs their own names.
+SELECT p.name, buyer.name AS buyer, seller.name AS seller,
+       o.transfer_fee, o.offer_date, o.status, o.responded_on
+FROM TRANSFER_OFFER AS o
+JOIN PLAYER AS p ON p.player_id = o.player_id
+JOIN CLUB AS buyer ON buyer.club_id = o.buying_club_id
+JOIN CLUB AS seller ON seller.club_id = o.selling_club_id
+WHERE o.buying_club_id = 1 OR o.selling_club_id = 1
+ORDER BY o.offer_id DESC;
+
+-- Feature 9. Each size has its own stock count.
+SELECT c.name AS club, p.name, p.size, p.price, p.stock_qty
+FROM PRODUCT AS p
+JOIN CLUB AS c ON c.club_id = p.club_id
+ORDER BY c.name, p.name, p.size;
+
+-- A fan's order totals use prices saved at checkout.
+SELECT o.order_id, o.order_date, o.status, SUM(i.quantity * i.unit_price) AS total_amount
+FROM `ORDER` AS o
+JOIN ORDER_ITEM AS i ON i.order_id = o.order_id
+WHERE o.fan_id = 1
+GROUP BY o.order_id, o.order_date, o.status
+ORDER BY o.order_id DESC;
+
+-- Club staff see their own products and the requested jersey printing.
+SELECT o.order_id, i.item_no, p.name, p.size, i.quantity, i.custom_name, i.custom_number
+FROM `ORDER` AS o
+JOIN ORDER_ITEM AS i ON i.order_id = o.order_id
+JOIN PRODUCT AS p ON p.product_id = i.product_id
+WHERE p.club_id = 1
+ORDER BY o.order_id DESC, i.item_no;
+
 -- ============================================================
 -- SECTION B: DATA-MODIFYING QUERIES (INSERT / UPDATE / DELETE)
 -- WARNING: The queries below modify table rows. They are wrapped

@@ -1,4 +1,4 @@
-"""Automated tests for PitchPulse (Milestones 1, 2 & 3) on isolated pitchpulse_test DB.
+"""Automated tests for PitchPulse (all four milestones) on isolated pitchpulse_test DB.
 
 NEVER connects to, modifies, or resets the main `pitchpulse` database.
 
@@ -31,6 +31,7 @@ from seed import (
 )
 from selection import get_selection_roster
 from squad_routes import get_player_totals
+from test_final_features import check_final_features
 
 EXPECTED_TEST_DB = "pitchpulse_test"
 
@@ -107,7 +108,7 @@ def apply_schema_to_test_db(limit_tables=None):
 
 
 def drop_all_tables_in_test_db():
-    """Drop all 12 tables strictly inside pitchpulse_test after verifying SELECT DATABASE()."""
+    """Drop all 17 tables strictly inside pitchpulse_test after verifying SELECT DATABASE()."""
     enforce_test_db_safety()
     connection = mysql.connector.connect(
         host=config.DB_HOST,
@@ -132,7 +133,7 @@ def drop_all_tables_in_test_db():
 
 
 def setup_fresh_test_database():
-    """Create a fresh 12-table pitchpulse_test database and seed it."""
+    """Create a fresh 17-table pitchpulse_test database and seed it."""
     enforce_test_db_safety()
     drop_all_tables_in_test_db()
     apply_schema_to_test_db()
@@ -291,7 +292,7 @@ def run_all_tests():
     )
 
     # Now test 10 -> 12 table upgrade on populated data
-    apply_schema_to_test_db()
+    apply_schema_to_test_db(limit_tables=12)
     tables_after_m3 = {list(r.values())[0].upper() for r in db.fetch_all("SHOW TABLES")}
     expected_12 = {
         "CLUB", "FAN", "MATCH", "FOLLOWS", "TICKET_BOOKING",
@@ -300,8 +301,8 @@ def run_all_tests():
     }
     check("UPG-4. 10-table DB upgraded cleanly to 12 tables", tables_after_m3 == expected_12, f"tables={tables_after_m3}")
 
-    # Reapplying full 12-table schema preserves existing data
-    apply_schema_to_test_db()
+    # Reapplying the 12-table schema preserves existing data
+    apply_schema_to_test_db(limit_tables=12)
     check(
         "UPG-5. Reapplying 12-table schema preserves M1 & M2 rows",
         db.fetch_one("SELECT COUNT(*) AS cnt FROM CLUB")["cnt"] == 2
@@ -347,12 +348,20 @@ def run_all_tests():
         and db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYER")["cnt"] == 8,
     )
 
+    # The final upgrade must also preserve the saved M3 lineup.
+    apply_schema_to_test_db()
+    apply_schema_to_test_db()
+    names = {list(row.values())[0].upper() for row in db.fetch_all("SHOW TABLES")}
+    new_tables = {"SHORTLISTS", "TRANSFER_OFFER", "PRODUCT", "ORDER", "ORDER_ITEM"}
+    check("Upgrade 12 to 17 tables", names == expected_12 | new_tables)
+    check("Reapplying schema preserves selections", db.fetch_one("SELECT COUNT(*) AS n FROM PLAYS_IN")["n"] == 6)
+
     # CLI flag validation: conflicting flags and unsupported flags rejected
     check("UPG-9. CLI rejects conflicting seed flags", parse_cli_args(["--milestone2", "--milestone3"])[1] is not None)
     check("UPG-10. CLI rejects unsupported seed flags", parse_cli_args(["--unknown"])[1] is not None)
 
     # ============================================================
-    # FRESH 12-TABLE INSTALLATION FOR FULL MILESTONE 1 + 2 + 3 SUITE
+    # FRESH 17-TABLE INSTALLATION FOR THE FULL SUITE
     # ============================================================
     setup_fresh_test_database()
 
@@ -970,11 +979,21 @@ def run_all_tests():
     # ============================================================
     run_milestone3_tests(check, today)
 
+    setup_fresh_test_database()
+    check_final_features(check, today, login_as, get_csrf)
+
     # ============================================================
-    # G. DIRECT DATABASE CONSTRAINT CHECKS (ALL 12 TABLES)
+    # G. DIRECT DATABASE CONSTRAINT CHECKS (ALL 17 TABLES)
     # ============================================================
     setup_fresh_test_database()
     constraint_cases = [
+        # Scouting, transfers and shop constraints
+        ("Trial result requires a date", "INSERT INTO SHORTLISTS (club_id, player_id, added_on, trial_result) VALUES (1, 7, CURDATE(), 'Good')", (), 3819),
+        ("Cannot bid on own player", "INSERT INTO TRANSFER_OFFER (offer_date, transfer_fee, player_id, buying_club_id, selling_club_id) VALUES (CURDATE(), 10, 1, 1, 1)", (), 3819),
+        ("Rejected offer needs response date", "INSERT INTO TRANSFER_OFFER (offer_date, transfer_fee, player_id, buying_club_id, selling_club_id, status) VALUES (CURDATE(), 10, 7, 1, 2, 'Rejected')", (), 3819),
+        ("Product price must be positive", "UPDATE PRODUCT SET price = 0 WHERE product_id = 1", (), 3819),
+        ("Order needs an existing fan", "INSERT INTO `ORDER` (fan_id) VALUES (999999)", (), 1452),
+        ("Item needs an existing order", "INSERT INTO ORDER_ITEM (order_id, item_no, quantity, unit_price, product_id) VALUES (999, 1, 1, 12, 1)", (), 1452),
         # Milestone 1 constraints
         ("DB M1 CHECK: home_club_id <> away_club_id", "INSERT INTO `MATCH` (match_date, kickoff_time, venue, ticket_price, capacity, home_club_id, away_club_id) VALUES (%s, %s, 'T', 50, 10, 1, 1)", (today + timedelta(days=50), time(18, 0)), 3819),
         ("DB M1 CHECK: capacity > 0", "INSERT INTO `MATCH` (match_date, kickoff_time, venue, ticket_price, capacity, home_club_id, away_club_id) VALUES (%s, %s, 'T', 50, 0, 1, 2)", (today + timedelta(days=50), time(18, 0)), 3819),
