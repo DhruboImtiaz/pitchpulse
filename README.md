@@ -3,7 +3,7 @@
 ## 1. Project Overview
 PitchPulse is an undergraduate Database Management Systems (DBMS) course project built with **Python**, **Flask**, and **MySQL 8.0.16+** using raw, parameterized SQL queries (no ORM). Everything runs locally on `127.0.0.1:5000` with locally bundled Bootstrap 5 assets (no internet connection required).
 
-For a short walkthrough of Milestone 1's connected routes, see [One match, three features](MATCH_FLOW.md).
+Follow a form through Flask and MySQL in [One match, three features](MATCH_FLOW.md) or [How availability and squad selection connect](VIVA_GUIDE.md#m-how-availability-and-squad-selection-connect).
 
 ## 2. Implemented Features (Milestones 1, 2 & 3)
 - **Authentication (Club & Fan roles):** Role-based login against separate `CLUB` and `FAN` tables, Werkzeug password hashing, Flask session auth, server-side ownership checks, and CSRF protection on all `POST` forms.

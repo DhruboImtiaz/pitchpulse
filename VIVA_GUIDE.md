@@ -1,12 +1,12 @@
 # PitchPulse — DBMS Viva Preparation Guide
 
-For features 4, 7 and 8, start with [One match, three features](MATCH_FLOW.md). It connects the HTML forms, Flask routes and MySQL queries in demo order.
+For features 3 and 5, start with [the club walkthrough](#m-how-availability-and-squad-selection-connect). For features 4, 7 and 8, start with [One match, three features](MATCH_FLOW.md). It connects the HTML forms, Flask routes and MySQL queries in demo order.
 
 ---
 
 ## A. Database Design Explanation
 
-PitchPulse uses **10 tables**. Sections A–F cover the five used for matches, following and tickets. Sections G–K cover the five used for players, contracts, salary payments, training and attendance.
+PitchPulse uses **12 tables**. Sections A–F cover the five used for matches, following and tickets. Sections G–K cover the five used for players, contracts, salary payments, training and attendance. Sections L–O cover the two tables for player availability and match performance.
 
 ### Table-by-Table Breakdown
 
@@ -530,39 +530,40 @@ Milestone 3 adds **2 tables** (`AVAILABILITY_RECORD` and `PLAYS_IN`), bringing P
 
 ---
 
-## M. Three End-to-End Form-to-Database Walkthroughs
+## M. How availability and squad selection connect
 
-### 1. Recording an Injury (with Automatic Future Squad Cleanup)
-- **Template & Form Fields:** [templates/availability_form.html](templates/availability_form.html) submits `csrf_token`, `type` (`Injury`/`Suspension`), `description`, `start_date`, and `expected_return`.
-- **URL & Route Function:** `POST /club/players/<player_id>/availability/new` → `create_availability(player_id)` in [availability_routes.py](availability_routes.py).
-- **Session Value:** `session["user_id"]` identifies the acting club (`check_access("club")` ensures club role). Server verifies this club holds an in-force `Active` contract for `player_id` covering both today and `start_date`.
-- **SQL Operations (One Transaction):**
-  1. Locks `PLAYER` (`SELECT player_id FROM PLAYER WHERE player_id = %s FOR UPDATE`), rechecks active contract and duplicate open incident.
-  2. `INSERT INTO AVAILABILITY_RECORD (`type`, description, start_date, expected_return, actual_return, player_id) VALUES (%s, %s, %s, %s, NULL, %s)`.
-  3. Calls `cleanup_ineligible_future_selections(cursor, player_id, club_id, check_contract_only=False)` in [selection.py](selection.py), which locks affected upcoming Accepted `` `MATCH` `` rows `ORDER BY match_id ASC FOR UPDATE` and runs `DELETE FROM PLAYS_IN WHERE player_id = %s AND match_id = %s AND side = %s` for any now-ineligible upcoming selection.
-  4. `connection.commit()` (or `rollback()` on any error).
-- **Affected Rows & Resulting Page:** 1 row inserted in `AVAILABILITY_RECORD`, 0+ upcoming `PLAYS_IN` rows deleted for that player (past matches untouched). Redirects to `/club/players/<player_id>/availability` ([templates/availability_history.html](templates/availability_history.html)) with a flash showing how many selections were removed (and warning if any upcoming lineup now has 0 starters).
+Start with [app.py](app.py). It registers the two Blueprints that tell Flask which Python function handles each URL. A GET shows the form. A POST sends the inputs back. Each route checks the user's role, and every form submission needs a valid CSRF token. The club ID comes from `session["user_id"]`.
 
-### 2. Saving a Matchday Squad
-- **Template & Form Fields:** [templates/match_squad.html](templates/match_squad.html) submits `csrf_token` plus `role_<player_id>` (`Not selected`/`Starter`/`Substitute`) and `position_<player_id>` for each available player.
-- **URL & Route Function:** `POST /club/matches/<match_id>/squad` → `match_squad(match_id)` in [squad_routes.py](squad_routes.py).
-- **Session Value:** `session["user_id"]` verifies the club participates in `match_id` and derives `side = 'Home'` or `'Away'` on the server (never from a form field).
-- **SQL Operations (One Transaction):**
-  1. Locks `` `MATCH` `` (`SELECT ... FROM `MATCH` WHERE match_id = %s FOR UPDATE`), rechecks `Accepted` status and `TIMESTAMP(match_date, kickoff_time) > NOW()`.
-  2. Calls `get_selection_roster(cursor, club_id, match_date)` to verify contract coverage and `NOT EXISTS` availability on `match_date`; validates 1–11 starters and valid roles/positions.
-  3. `DELETE FROM PLAYS_IN WHERE match_id = %s AND side = %s` (touches ONLY this club's side).
-  4. `INSERT INTO PLAYS_IN (..., NULL, NULL, NULL, NULL, NULL)` for each selected player.
-  5. `connection.commit()` (any failure rolls back the `DELETE`, preserving the previous lineup).
-- **Affected Rows & Resulting Page:** Only this club's `PLAYS_IN` rows for `(match_id, side)` are replaced; opponent's rows are untouched. Redirects to `/club/matches/<match_id>/squad` showing updated starter/substitute counts and prefilled selections.
+### 1. Why does an injured player disappear from a squad?
 
-### 3. Entering Match Performance & Viewing Player Totals
-- **Template & Form Fields:** [templates/match_performance.html](templates/match_performance.html) submits `csrf_token` and five fields per selected player: `minutes_<pid>`, `goals_<pid>`, `assists_<pid>`, `yellow_<pid>`, `red_<pid>`.
-- **URL & Route Function:** `POST /club/matches/<match_id>/performance` → `match_performance(match_id)` in [squad_routes.py](squad_routes.py), followed by `GET /club/player-stats` → `player_stats()`.
-- **Session Value:** `session["user_id"]` determines `side` (`Home`/`Away`) and fetches the side's official `team_score` from `` `MATCH` ``.
-- **SQL Operations (One Transaction):**
-  1. Locks `` `MATCH` `` (`FOR UPDATE`), confirms kicked off and both scores non-NULL, loads this side's saved `PLAYS_IN` rows, validates all 5 fields per player (whole integers, starter ≥ 1 min, unused sub 0 min + four 0s, minutes ≤ 90, yellow ≤ 2, red ≤ 1, `SUM(goals) <= team_score`, `SUM(assists) <= team_score`).
-  2. `UPDATE PLAYS_IN SET minutes_played=%s, goals=%s, assists=%s, yellow_cards=%s, red_cards=%s WHERE match_id=%s AND player_id=%s AND side=%s` for each player, then `connection.commit()`.
-- **Affected Rows & Resulting Page:** Updates only the 5 statistics columns on this side's existing `PLAYS_IN` rows (never alters role, position, side, or match score). Redirects to `/club/matches/<match_id>/performance`, and visiting `/club/player-stats` ([templates/player_stats.html](templates/player_stats.html)) aggregates those rows via `GROUP BY pi.player_id` and `SUM(CASE WHEN pi.minutes_played > 0 ...)`.
+1. In [availability_form.html](templates/availability_form.html), the club enters the type, description, start date and expected return. The player ID is in the URL.
+2. Flask sends `POST /club/players/<player_id>/availability/new` to `create_availability()` in [availability_routes.py](availability_routes.py). The route checks the club's current contract. `validate_incident()` checks the form and converts the dates.
+3. `save_incident()` locks the player, rechecks the contract and checks for an identical open record. It inserts one row in `AVAILABILITY_RECORD`. The actual return stays `NULL` until the club confirms it.
+4. In [selection.py](selection.py), `cleanup_ineligible_future_selections()` finds the player's upcoming accepted matches. It removes that player's saved selections and checks whether any of our lineups lost their last starter.
+5. Both changes use one connection. A commit saves them together. A rollback keeps the original squad if the insert or cleanup fails. The browser then opens the player's history after a successful save.
+
+**Try explaining this case.** A player has an injury and a suspension. The availability page uses a `LEFT JOIN` so players without incidents still appear. Python groups two incident rows under one player. Pressing **Mark Returned** sends `POST /club/availability/<record_id>/return` to `mark_returned()`. It sets `actual_return` only on that open record. Closing the injury leaves the suspension in force.
+
+### 2. What happens when I click Save Squad?
+
+Suppose the club selects player 42 as a forward. [match_squad.html](templates/match_squad.html) submits `role_42=Starter` and `position_42=Forward` to `POST /club/matches/<match_id>/squad`.
+
+1. In [squad_routes.py](squad_routes.py), `match_squad()` calls `get_club_match()`. It reads the accepted fixture, identifies our side from the home and away club IDs and locks the match during a save. Kickoff closes editing.
+2. `get_selection_roster()` checks contract dates on the match date. Its `NOT EXISTS` condition asks whether any injury or suspension still blocks that player. An estimated return alone cannot clear the player.
+3. `validate_squad()` matches the submitted IDs to the roster, checks roles and positions, and counts starters. It rejects an invalid selection before changing the database.
+4. `replace_lineup()` deletes only our side's old rows for that match. It inserts one `PLAYS_IN` row per selected player. The five statistics default to `NULL`. If any insert fails, rollback restores the previous lineup.
+5. After commit, Flask redirects to the squad page. `get_saved_lineup()` reads the saved choices. After kickoff this is the historical lineup, even if the player later moves clubs.
+
+**Why keep the match and player IDs together?** The same player can play many fixtures. The same fixture has many players. The pair identifies a single selection and prevents a player appearing twice in one fixture.
+
+### 3. Where does a player's goal total come from?
+
+1. After the home club records the score, [match_performance.html](templates/match_performance.html) sends minutes, goals, assists and cards to `POST /club/matches/<match_id>/performance`. For player 42 the goals field is `goals_42`.
+2. `match_performance()` loads our saved lineup. `validate_performance()` checks every player and compares the team totals with our side's score. A 0–0 score is a real result. Missing scores are `NULL`.
+3. `update_performance()` updates five columns on existing rows using the match ID, player ID and side. It leaves the final score and squad unchanged. One commit saves the whole sheet and the browser reloads the page.
+4. Opening [Player Stats](templates/player_stats.html) calls `player_stats()` at `GET /club/player-stats`. `get_player_totals()` joins `PLAYS_IN` to the fixture, filters by side and club, and groups by player ID. `SUM(goals)` adds goals across matches. Only minutes above zero count as an appearance. `compare_players()` picks two entries from the same results.
+
+**Worked example.** Araujo plays 20 minutes for Barcelona and assists once. Later he plays 90 minutes for Madrid and scores once. Barcelona sees 20 minutes, one assist and zero goals. Madrid sees 90 minutes, zero assists and one goal. The match and the player's side tell us which club earned each result.
 
 ---
 

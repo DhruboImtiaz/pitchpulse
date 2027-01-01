@@ -13,6 +13,7 @@ import sys
 import threading
 
 import mysql.connector
+from werkzeug.datastructures import MultiDict
 from werkzeug.security import generate_password_hash
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -29,6 +30,7 @@ from seed import (
     seed_milestone3_only,
 )
 from selection import get_selection_roster
+from squad_routes import get_player_totals
 
 EXPECTED_TEST_DB = "pitchpulse_test"
 
@@ -1146,6 +1148,15 @@ def run_milestone3_tests(check, today):
     r_ret_bad2 = barca.post(f"/club/availability/{yamal_rec1['record_id']}/return", data={"csrf_token": get_csrf(barca), "actual_return": (today + timedelta(days=1)).isoformat()}, follow_redirects=True)
     check("F3-7. Future actual return rejected", "cannot be in the future" in r_ret_bad2.get_data(as_text=True))
 
+    unavailable = barca.get("/club/availability?filter=unavailable").get_data(as_text=True)
+    check(
+        "Overlapping incidents show one roster entry and both reasons",
+        unavailable.count("Lamine Yamal") == 1
+        and "Hamstring strain" in unavailable
+        and "Suspension" in unavailable
+        and "Marc-Andre ter Stegen" not in unavailable,
+    )
+
     # Closing Yamal's injury early (earlier than expected) warns that Suspension STILL blocks selection!
     r_ret_ok1 = barca.post(f"/club/availability/{yamal_rec1['record_id']}/return", data={"csrf_token": get_csrf(barca), "actual_return": today.isoformat()}, follow_redirects=True)
     check("F3-8. Early return accepted & warns another open incident still blocks selection", "another open incident still blocks" in r_ret_ok1.get_data(as_text=True))
@@ -1247,6 +1258,19 @@ def run_milestone3_tests(check, today):
     b_rows = db.fetch_all("SELECT player_id, side, lineup_role, position_played FROM PLAYS_IN WHERE match_id = 4 AND side = 'Home' ORDER BY player_id")
     m_rows = db.fetch_all("SELECT player_id, side, lineup_role, position_played FROM PLAYS_IN WHERE match_id = 4 AND side = 'Away' ORDER BY player_id")
     check("F5-Sq-6. Home & Away save independently, forged side ignored, position_played saved", len(b_rows) == 2 and b_rows[1]["position_played"] == "Forward" and len(m_rows) == 2)
+
+    # A malformed or repeated field must not silently drop Pedri from the saved lineup.
+    for field in ("role_02", "position_²", "role_1"):
+        form = MultiDict({
+            "csrf_token": get_csrf(barca), "role_1": "Starter", "position_1": "Goalkeeper"
+        })
+        form.add(field, "Starter")
+        response = barca.post("/club/matches/4/squad", data=form, follow_redirects=True)
+        saved = db.fetch_all(
+            "SELECT player_id, side, lineup_role, position_played FROM PLAYS_IN "
+            "WHERE match_id = 4 AND side = 'Home' ORDER BY player_id"
+        )
+        check(f"Squad rejects invalid or repeated {field}", response.status_code == 200 and saved == b_rows)
 
     # Invalid replacement after valid save preserves BOTH sides' old rows!
     barca.post("/club/matches/4/squad", data={"csrf_token": get_csrf(barca), "role_1": "Substitute", "position_1": "Goalkeeper"}, follow_redirects=True)
@@ -1353,6 +1377,9 @@ def run_milestone3_tests(check, today):
         "minutes_8": "0", "goals_8": "0", "assists_8": "0", "yellow_8": "0", "red_8": "0",
     }
     bad_perf_cases = [
+        ("invalid digit", {"minutes_6": "²"}, "whole numbers"),
+        ("blank goals", {"goals_7": ""}, "whole numbers"),
+        ("nonstandard player ID", {"goals_07": "1"}, "Unexpected or unselected player ID"),
         ("starter 0 minutes", {"minutes_6": "0"}, "at least 1 minute"),
         ("unused sub with goal", {"minutes_8": "0", "goals_8": "1"}, "0 goals, assists, and cards"),
         ("minutes 91", {"minutes_6": "91"}, "between 0 and 90"),
@@ -1395,13 +1422,11 @@ def run_milestone3_tests(check, today):
     )
     check("F5-Perf-6. 0-0 match accepts valid 0-goal performance", "saved successfully" in r_zero_ok.get_data(as_text=True))
 
-    # Stats & Comparison verification across 2 matches + club attribution isolation!
-    # Add a second completed match for Madrid (today - 3d, Madrid 1-0 Liverpool) where Araujo (player 4, who played for Barca on Match #1!)
-    # plays for Madrid (90 min, 1 goal) -> Araujo's Barca stats MUST show ONLY Match #1 (1 app, 20 min, 0 goals, 1 assist),
-    # while Araujo's Madrid stats MUST show ONLY the new match (1 app, 90 min, 1 goal, 0 assists)!
+    # Araujo joined Madrid two days ago. His earlier Barcelona match must
+    # stay separate from yesterday's Madrid match.
     conn = db.get_db_connection()
     cur = conn.cursor()
-    cur.execute("INSERT INTO `MATCH` (match_date, kickoff_time, venue, request_status, home_score, away_score, ticket_price, capacity, home_club_id, away_club_id) VALUES (%s, %s, 'Bernabeu', 'Accepted', 1, 0, 90.00, 300, 2, 3)", (today - timedelta(days=3), time(18, 0)))
+    cur.execute("INSERT INTO `MATCH` (match_date, kickoff_time, venue, request_status, home_score, away_score, ticket_price, capacity, home_club_id, away_club_id) VALUES (%s, %s, 'Bernabeu', 'Accepted', 1, 0, 90.00, 300, 2, 3)", (today - timedelta(days=1), time(18, 0)))
     m_extra_id = cur.lastrowid
     cur.execute("INSERT INTO PLAYS_IN (player_id, match_id, side, lineup_role, position_played, minutes_played, goals, assists, yellow_cards, red_cards) VALUES (4, %s, 'Home', 'Starter', 'Defender', 90, 1, 0, 0, 0)", (m_extra_id,))
     # Also add an UNRECORDED (NULL stats) row on Match #3 for Pedri (should NOT count as appearance!)
@@ -1409,6 +1434,29 @@ def run_milestone3_tests(check, today):
     conn.commit()
     cur.close()
     conn.close()
+
+    # Check the totals themselves. Seeing both names in the HTML is not enough.
+    barca_totals = get_player_totals(1, None, None)
+    madrid_totals = get_player_totals(2, None, None)
+    check(
+        "Araujo's Barcelona totals include only his substitute appearance",
+        barca_totals[4]["total_minutes"] == 20
+        and barca_totals[4]["sub_appearances"] == 1
+        and barca_totals[4]["total_goals"] == 0
+        and barca_totals[4]["total_assists"] == 1,
+    )
+    check(
+        "Araujo's Madrid totals include only his start for Madrid",
+        madrid_totals[4]["total_minutes"] == 90
+        and madrid_totals[4]["starts"] == 1
+        and madrid_totals[4]["total_goals"] == 1
+        and madrid_totals[4]["total_assists"] == 0,
+    )
+    check("An unused substitute has zero appearances", madrid_totals[8]["appearances"] == 0)
+    check("Unrecorded statistics add no appearances", barca_totals[2]["appearances"] == 1)
+    yesterday = today - timedelta(days=1)
+    recent = get_player_totals(2, yesterday, yesterday)
+    check("The date filter includes both endpoints and excludes older games", set(recent) == {4})
 
     # Verify Madrid stats: Vinicius was unused sub (0 min) -> 0 appearances; Araujo has 1 app, 90 min, 1 goal (NO Barca stats leaked!)
     m_stats_html = madrid.get("/club/player-stats?player_a=4&player_b=8").get_data(as_text=True)

@@ -8,11 +8,10 @@ import mysql.connector
 
 from auth_routes import check_access, is_valid_csrf
 from db import execute_write, fetch_all, fetch_one, get_db_connection
-from selection import cleanup_ineligible_future_selections
+from selection import VALID_POSITIONS, cleanup_ineligible_future_selections, warn_if_no_starters
 
 players_bp = Blueprint("players", __name__)
 
-VALID_POSITIONS = ("Goalkeeper", "Defender", "Midfielder", "Forward")
 MAX_SALARY = Decimal("99999999.99")
 
 
@@ -704,8 +703,6 @@ def end_contract(contract_id):
 
     connection = get_db_connection()
     cursor = connection.cursor(dictionary=True)
-    cleanup = {"removed_own": 0, "own_matches_without_starters": []}
-    updated = 0
     try:
         connection.start_transaction()
         cursor.execute(
@@ -721,15 +718,14 @@ def end_contract(contract_id):
             """,
             (contract_id, club_id),
         )
-        updated = cursor.rowcount
-        if updated == 1:
-            # Remove future squad selections no longer covered by any contract with this club
-            cleanup = cleanup_ineligible_future_selections(
-                cursor,
-                player_id=contract["player_id"],
-                acting_club_id=club_id,
-                check_contract_only=True,
-            )
+        if cursor.rowcount != 1:
+            connection.rollback()
+            flash("Contract could not be ended.", "warning")
+            return redirect(url_for("players.list_contracts"))
+
+        removed, without_starters = cleanup_ineligible_future_selections(
+            cursor, contract["player_id"], club_id, check_contract_only=True
+        )
         connection.commit()
     except mysql.connector.Error:
         connection.rollback()
@@ -739,20 +735,11 @@ def end_contract(contract_id):
         cursor.close()
         connection.close()
 
-    if updated == 1:
-        msg = f"Contract #{contract_id} for {contract['player_name']} ended as of today ({date.today()})."
-        if cleanup["removed_own"] > 0:
-            msg += f" Removed from {cleanup['removed_own']} uncovered upcoming squad selection(s)."
-        flash(msg, "info")
-        if cleanup["own_matches_without_starters"]:
-            match_refs = ", ".join(f"#{mid}" for mid in cleanup["own_matches_without_starters"])
-            flash(
-                f"Warning: upcoming match(es) {match_refs} now have no starters selected. Please update the lineup.",
-                "warning",
-            )
-    else:
-        flash("Contract could not be ended.", "warning")
-
+    message = f"Contract #{contract_id} for {contract['player_name']} ended as of today ({date.today()})."
+    if removed:
+        message += f" Removed from {removed} uncovered upcoming squad selection(s)."
+    flash(message, "info")
+    warn_if_no_starters(without_starters)
     return redirect(url_for("players.list_contracts"))
 
 

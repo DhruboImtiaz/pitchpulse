@@ -92,12 +92,6 @@
                         </thead>
                         <tbody>
                             {% for row in lineup %}
-                                {% set pid = row.player_id %}
-                                {% set v_min = submitted_values.get('minutes_' ~ pid, '' if row.minutes_played is none else row.minutes_played) %}
-                                {% set v_g = submitted_values.get('goals_' ~ pid, '' if row.goals is none else row.goals) %}
-                                {% set v_a = submitted_values.get('assists_' ~ pid, '' if row.assists is none else row.assists) %}
-                                {% set v_yc = submitted_values.get('yellow_' ~ pid, '' if row.yellow_cards is none else row.yellow_cards) %}
-                                {% set v_rc = submitted_values.get('red_' ~ pid, '' if row.red_cards is none else row.red_cards) %}
                                 <tr>
                                     <td><strong>{{ row.name }}</strong></td>
                                     <td>
@@ -106,11 +100,31 @@
                                         </span>
                                     </td>
                                     <td>{{ row.position_played }}</td>
-                                    <td><input type="number" name="minutes_{{ pid }}" min="{% if row.lineup_role == 'Starter' %}1{% else %}0{% endif %}" max="90" step="1" class="form-control form-control-sm" value="{{ v_min }}" required></td>
-                                    <td><input type="number" name="goals_{{ pid }}" min="0" max="255" step="1" class="form-control form-control-sm" value="{{ v_g }}" required></td>
-                                    <td><input type="number" name="assists_{{ pid }}" min="0" max="255" step="1" class="form-control form-control-sm" value="{{ v_a }}" required></td>
-                                    <td><input type="number" name="yellow_{{ pid }}" min="0" max="2" step="1" class="form-control form-control-sm" value="{{ v_yc }}" required></td>
-                                    <td><input type="number" name="red_{{ pid }}" min="0" max="1" step="1" class="form-control form-control-sm" value="{{ v_rc }}" required></td>
+                                    <td>
+                                        <input type="number" name="minutes_{{ row.player_id }}"
+                                               value="{{ row.minutes_played if row.minutes_played is not none else '' }}"
+                                               min="{{ 1 if row.lineup_role == 'Starter' else 0 }}" max="90" class="form-control form-control-sm" required>
+                                    </td>
+                                    <td>
+                                        <input type="number" name="goals_{{ row.player_id }}"
+                                               value="{{ row.goals if row.goals is not none else '' }}"
+                                               min="0" max="255" class="form-control form-control-sm" required>
+                                    </td>
+                                    <td>
+                                        <input type="number" name="assists_{{ row.player_id }}"
+                                               value="{{ row.assists if row.assists is not none else '' }}"
+                                               min="0" max="255" class="form-control form-control-sm" required>
+                                    </td>
+                                    <td>
+                                        <input type="number" name="yellow_{{ row.player_id }}"
+                                               value="{{ row.yellow_cards if row.yellow_cards is not none else '' }}"
+                                               min="0" max="2" class="form-control form-control-sm" required>
+                                    </td>
+                                    <td>
+                                        <input type="number" name="red_{{ row.player_id }}"
+                                               value="{{ row.red_cards if row.red_cards is not none else '' }}"
+                                               min="0" max="1" class="form-control form-control-sm" required>
+                                    </td>
                                 </tr>
                             {% endfor %}
                         </tbody>
