@@ -1,11 +1,13 @@
 """PitchPulse Flask application entry point.
 
 Each Blueprint groups related URLs. Start with a route in one of these files.
-  auth_routes.py      login and logout
-  club_routes.py      fixtures and results (4), home ticket sales (8)
-  fan_routes.py       fan feed (7), fixtures (4), ticket bookings (8)
-  players_routes.py   player contracts and salaries (1)
-  training_routes.py  training and attendance (2)
+  auth_routes.py          login and logout
+  club_routes.py          fixtures and results (4), home ticket sales (8)
+  fan_routes.py           fan feed (7), fixtures (4), ticket bookings (8)
+  players_routes.py       player contracts and salaries (1)
+  training_routes.py      training and attendance (2)
+  availability_routes.py  injury and player availability (3)
+  squad_routes.py         squad selection, performance and stats (5)
 """
 
 from datetime import date, datetime, time, timedelta
@@ -15,9 +17,11 @@ from flask import Flask, render_template
 
 import config
 from auth_routes import auth_bp, get_csrf_token
+from availability_routes import availability_bp
 from club_routes import club_bp
 from fan_routes import fan_bp
 from players_routes import players_bp
+from squad_routes import squad_bp
 from training_routes import training_bp
 
 app = Flask(__name__)
@@ -28,6 +32,8 @@ app.register_blueprint(club_bp)
 app.register_blueprint(fan_bp)
 app.register_blueprint(players_bp)
 app.register_blueprint(training_bp)
+app.register_blueprint(availability_bp)
+app.register_blueprint(squad_bp)
 
 
 @app.context_processor

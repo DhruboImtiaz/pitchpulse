@@ -1,12 +1,15 @@
 """Seed script to populate PitchPulse with demonstration data.
 
-First-time usage (empty database — seeds Milestone 1 + Milestone 2):
+First-time usage (empty database — seeds Milestone 1 + Milestone 2 + Milestone 3):
     python seed.py
 
 Non-destructive Milestone 2 upgrade on an existing Milestone 1 database:
     python seed.py --milestone2
 
-Intentional full reset (DESTRUCTIVE — deletes all 10 tables' rows and re-seeds):
+Non-destructive Milestone 3 upgrade on an existing Milestone 2 database:
+    python seed.py --milestone3
+
+Intentional full reset (DESTRUCTIVE — deletes all 12 tables' rows and re-seeds):
     python seed.py --reset
 
 All demonstration accounts use the password: password123
@@ -32,7 +35,14 @@ MILESTONE2_TABLES_DELETE_ORDER = (
     "PLAYER",
 )
 
+MILESTONE3_TABLES_DELETE_ORDER = (
+    "PLAYS_IN",
+    "AVAILABILITY_RECORD",
+)
+
 TABLES_IN_DELETE_ORDER = (
+    "PLAYS_IN",
+    "AVAILABILITY_RECORD",
     "ATTENDS",
     "TRAINING_SESSION",
     "SALARY_PAYMENT",
@@ -45,7 +55,7 @@ TABLES_IN_DELETE_ORDER = (
     "CLUB",
 )
 
-COMPOSITE_PK_TABLES = ("ATTENDS", "SALARY_PAYMENT", "FOLLOWS")
+COMPOSITE_PK_TABLES = ("PLAYS_IN", "ATTENDS", "SALARY_PAYMENT", "FOLLOWS")
 
 
 def has_existing_data(cursor, tables=TABLES_IN_DELETE_ORDER):
@@ -225,6 +235,211 @@ def insert_milestone2_data(cursor, today):
         )
 
 
+def _find_unique_contracted_player(cursor, club_id, player_name, target_date):
+    """Look up a single player by name whose contract at `club_id` covers `target_date`."""
+    cursor.execute(
+        """
+        SELECT p.player_id, c.start_date, c.end_date
+        FROM PLAYER AS p
+        JOIN CONTRACT AS c ON c.player_id = p.player_id
+        WHERE c.club_id = %s
+          AND p.name = %s
+          AND c.start_date <= %s
+          AND c.end_date >= %s
+        """,
+        (club_id, player_name, target_date, target_date),
+    )
+    rows = cursor.fetchall()
+    if len(rows) != 1:
+        raise ValueError(
+            f"Expected exactly 1 contracted player named '{player_name}' for club #{club_id} "
+            f"covering {target_date}, found {len(rows)}."
+        )
+    return {"player_id": rows[0][0], "start_date": rows[0][1], "end_date": rows[0][2]}
+
+
+def insert_milestone3_data(cursor, today):
+    """Insert Milestone 3 sample data into AVAILABILITY_RECORD and PLAYS_IN only.
+
+    Identifies clubs by email, fixtures by clubs/status/dates/scores, and players by
+    name plus contract coverage without assuming fixed numeric IDs.
+    """
+    required_emails = ("barcelona@example.com", "realmadrid@example.com")
+    club_ids = {}
+    for email in required_emails:
+        cursor.execute("SELECT club_id FROM CLUB WHERE email = %s", (email,))
+        row = cursor.fetchone()
+        if row is None:
+            raise ValueError(
+                f"Required demo club '{email}' was not found in CLUB. "
+                "Cannot seed Milestone 3 sample data without existing demo clubs."
+            )
+        club_ids[email] = row[0]
+
+    barca_id = club_ids["barcelona@example.com"]
+    madrid_id = club_ids["realmadrid@example.com"]
+
+    # 1. Locate the completed Barcelona 2-1 Real Madrid match
+    cursor.execute(
+        """
+        SELECT match_id, match_date
+        FROM `MATCH`
+        WHERE home_club_id = %s
+          AND away_club_id = %s
+          AND request_status = 'Accepted'
+          AND home_score = 2
+          AND away_score = 1
+          AND TIMESTAMP(match_date, kickoff_time) <= NOW()
+        ORDER BY match_date DESC
+        """,
+        (barca_id, madrid_id),
+    )
+    completed_matches = cursor.fetchall()
+    if len(completed_matches) != 1:
+        raise ValueError(
+            f"Expected exactly 1 completed Accepted Barcelona 2-1 Real Madrid fixture, "
+            f"found {len(completed_matches)}."
+        )
+    completed_match_id, completed_match_date = completed_matches[0]
+
+    # 2. Locate the upcoming Accepted Barcelona vs Real Madrid match
+    cursor.execute(
+        """
+        SELECT match_id, match_date
+        FROM `MATCH`
+        WHERE home_club_id = %s
+          AND away_club_id = %s
+          AND request_status = 'Accepted'
+          AND home_score IS NULL
+          AND away_score IS NULL
+          AND TIMESTAMP(match_date, kickoff_time) > NOW()
+        ORDER BY match_date ASC
+        """,
+        (barca_id, madrid_id),
+    )
+    upcoming_matches = cursor.fetchall()
+    if len(upcoming_matches) != 1:
+        raise ValueError(
+            "Expected exactly 1 upcoming Accepted Barcelona vs Real Madrid fixture (no recorded score), "
+            f"found {len(upcoming_matches)}. If older demo dates have passed, create a new future fixture "
+            "using the Create Match and Match Requests pages."
+        )
+    _upcoming_match_id, upcoming_match_date = upcoming_matches[0]
+
+    # 3. Verify contracted players on the completed match date (excludes Lamine Yamal who joined later)
+    ter_stegen = _find_unique_contracted_player(cursor, barca_id, "Marc-Andre ter Stegen", completed_match_date)
+    pedri = _find_unique_contracted_player(cursor, barca_id, "Pedri Gonzalez", completed_match_date)
+    araujo = _find_unique_contracted_player(cursor, barca_id, "Ronald Araujo", completed_match_date)
+
+    courtois = _find_unique_contracted_player(cursor, madrid_id, "Thibaut Courtois", completed_match_date)
+    bellingham = _find_unique_contracted_player(cursor, madrid_id, "Jude Bellingham", completed_match_date)
+    vinicius = _find_unique_contracted_player(cursor, madrid_id, "Vinicius Junior", completed_match_date)
+
+    # Verify Barcelona and Real Madrid still have at least 2 eligible players on the upcoming match date
+    _find_unique_contracted_player(cursor, barca_id, "Marc-Andre ter Stegen", upcoming_match_date)
+    _find_unique_contracted_player(cursor, barca_id, "Pedri Gonzalez", upcoming_match_date)
+    _find_unique_contracted_player(cursor, madrid_id, "Thibaut Courtois", upcoming_match_date)
+    _find_unique_contracted_player(cursor, madrid_id, "Jude Bellingham", upcoming_match_date)
+
+    # Verify Lamine Yamal has an active contract covering yesterday (for open injury starting yesterday)
+    yamal_injury_start = today - timedelta(days=1)
+    yamal_expected_return = today + timedelta(days=2)
+    yamal = _find_unique_contracted_player(cursor, barca_id, "Lamine Yamal", yamal_injury_start)
+    _find_unique_contracted_player(cursor, barca_id, "Lamine Yamal", today)
+
+    # Pedri closed suspension: strictly inside Pedri's contract and finished before completed_match_date
+    pedri_susp_start = completed_match_date - timedelta(days=20)
+    pedri_susp_expected = pedri_susp_start + timedelta(days=5)
+    pedri_susp_actual = pedri_susp_start + timedelta(days=6)
+    if pedri_susp_start < pedri["start_date"] or pedri_susp_actual > completed_match_date:
+        raise ValueError(
+            "Pedri's contract dates cannot fit a closed suspension before the completed match."
+        )
+
+    # Vinicius overdue open injury: starts after completed_match_date, expected return before today
+    vin_start = today - timedelta(days=5)
+    if vin_start <= completed_match_date:
+        vin_start = completed_match_date + timedelta(days=1)
+    vin_expected = today - timedelta(days=1)
+    if vin_start >= vin_expected or vin_start < vinicius["start_date"] or vin_start > vinicius["end_date"]:
+        raise ValueError(
+            "Cannot place an overdue open injury for Vinicius Junior after the completed match."
+        )
+
+    # 4. Insert PLAYS_IN rows for the completed Barcelona 2-1 Real Madrid match
+    # Barcelona (Home): recorded performance matching official score (2 goals, 1 assist)
+    # Real Madrid (Away): saved lineup with all 5 performance fields NULL for live viva entry
+    plays_in_rows = [
+        (ter_stegen["player_id"], completed_match_id, "Home", "Starter", "Goalkeeper", 90, 0, 0, 0, 0),
+        (pedri["player_id"], completed_match_id, "Home", "Starter", "Midfielder", 90, 2, 0, 0, 0),
+        (araujo["player_id"], completed_match_id, "Home", "Substitute", "Defender", 20, 0, 1, 1, 0),
+        (courtois["player_id"], completed_match_id, "Away", "Starter", "Goalkeeper", None, None, None, None, None),
+        (bellingham["player_id"], completed_match_id, "Away", "Starter", "Midfielder", None, None, None, None, None),
+        (vinicius["player_id"], completed_match_id, "Away", "Substitute", "Forward", None, None, None, None, None),
+    ]
+    insert_plays_in_sql = """
+        INSERT INTO PLAYS_IN (
+            player_id, match_id, side, lineup_role, position_played,
+            minutes_played, goals, assists, yellow_cards, red_cards
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+    """
+    for row in plays_in_rows:
+        cursor.execute(insert_plays_in_sql, row)
+
+    # 5. Insert AVAILABILITY_RECORD rows (1 open Yamal injury, 1 closed Pedri suspension, 1 overdue Vinicius injury)
+    availability_rows = [
+        ("Injury", "Hamstring strain during training", yamal_injury_start, yamal_expected_return, None, yamal["player_id"]),
+        ("Suspension", "Yellow card accumulation suspension", pedri_susp_start, pedri_susp_expected, pedri_susp_actual, pedri["player_id"]),
+        ("Injury", "Ankle sprain — overdue medical review", vin_start, vin_expected, None, vinicius["player_id"]),
+    ]
+    insert_avail_sql = """
+        INSERT INTO AVAILABILITY_RECORD
+            (`type`, description, start_date, expected_return, actual_return, player_id)
+        VALUES (%s, %s, %s, %s, %s, %s)
+    """
+    for row in availability_rows:
+        cursor.execute(insert_avail_sql, row)
+
+
+def seed_milestone3_only(database_name=None):
+    """Add Milestone 3 sample rows into AVAILABILITY_RECORD and PLAYS_IN only.
+
+    Refuses if either new table already contains data or if required Milestone 1/2
+    demo clubs, players, contracts, or fixtures are missing or ambiguous.
+    """
+    target_db = database_name if database_name is not None else config.DB_NAME
+    today = date.today()
+
+    connection = get_db_connection(database_name=target_db)
+    cursor = connection.cursor()
+    try:
+        if has_existing_data(cursor, tables=MILESTONE3_TABLES_DELETE_ORDER):
+            print(
+                f"Milestone 3 tables in '{target_db}' already contain data. "
+                "Add-only seeding cancelled to prevent duplicates or overwrites."
+            )
+            return False
+
+        insert_milestone3_data(cursor, today)
+        connection.commit()
+        print(
+            f"Milestone 3 sample data added to '{target_db}' successfully "
+            "(existing Milestone 1 & 2 rows preserved)."
+        )
+        return True
+    except ValueError as err:
+        connection.rollback()
+        print(f"ERROR: {err}")
+        return False
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.close()
+
+
 def seed_milestone2_only(database_name=None):
     """Add Milestone 2 sample data to an already-populated Milestone 1 database without touching Milestone 1 rows."""
     target_db = database_name if database_name is not None else config.DB_NAME
@@ -395,6 +610,9 @@ def seed_database(database_name=None, reset=False):
         # 6. Milestone 2 sample data (players, contracts, salaries, training, attendance)
         insert_milestone2_data(cursor, today)
 
+        # 7. Milestone 3 sample data (availability records and match lineups/performance)
+        insert_milestone3_data(cursor, today)
+
         connection.commit()
         print(f"Database '{target_db}' seeded successfully! (Demo password: {DEMO_PASSWORD})")
         return True
@@ -406,17 +624,33 @@ def seed_database(database_name=None, reset=False):
         connection.close()
 
 
-if __name__ == "__main__":
-    args = set(sys.argv[1:])
-    reset_requested = "--reset" in args
-    milestone2_only = "--milestone2" in args
+def parse_cli_args(argv):
+    """Validate CLI flags for seed.py. Returns (mode, error_message)."""
+    allowed_flags = {"--reset", "--milestone2", "--milestone3"}
+    unknown = [arg for arg in argv if arg not in allowed_flags]
+    if unknown:
+        return None, f"ERROR: Unsupported flag(s): {', '.join(unknown)}. Allowed: --milestone2, --milestone3, --reset."
 
-    if reset_requested and milestone2_only:
-        print("ERROR: Do not combine --milestone2 with --reset.")
+    selected = [flag for flag in ("--reset", "--milestone2", "--milestone3") if flag in argv]
+    if len(selected) > 1:
+        return None, f"ERROR: Options {', '.join(selected)} are mutually exclusive."
+
+    return (selected[0] if selected else "default"), None
+
+
+if __name__ == "__main__":
+    mode, cli_error = parse_cli_args(sys.argv[1:])
+    if cli_error is not None:
+        print(cli_error)
         sys.exit(1)
 
-    if milestone2_only:
+    if mode == "--milestone2":
         ok = seed_milestone2_only()
         sys.exit(0 if ok else 1)
 
-    seed_database(reset=reset_requested)
+    if mode == "--milestone3":
+        ok = seed_milestone3_only()
+        sys.exit(0 if ok else 1)
+
+    ok = seed_database(reset=(mode == "--reset"))
+    sys.exit(0 if ok else 1)

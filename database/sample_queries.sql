@@ -305,6 +305,129 @@ ORDER BY p.name ASC;
 
 
 -- ============================================================
+-- FEATURE 3: INJURY AND PLAYER AVAILABILITY (READ-ONLY)
+-- ============================================================
+
+-- 10g. Player Availability History Scoped to a Club's Contract Periods
+-- Sample: player_id = 2 (Pedri Gonzalez), club_id = 1 (Barcelona).
+-- EXISTS on CONTRACT ensures a club sees only incidents starting during its own contracts
+-- (plus any currently open incident if the club holds an active contract today).
+SELECT
+    ar.record_id,
+    ar.`type`,
+    ar.description,
+    ar.start_date,
+    ar.expected_return,
+    ar.actual_return,
+    CASE
+        WHEN ar.actual_return IS NOT NULL THEN 'Returned'
+        WHEN ar.expected_return < CURDATE() THEN 'Overdue'
+        ELSE 'Open'
+    END AS display_state
+FROM AVAILABILITY_RECORD AS ar
+WHERE ar.player_id = 2
+  AND (
+      ar.actual_return IS NULL
+      OR EXISTS (
+          SELECT 1
+          FROM CONTRACT AS c
+          WHERE c.player_id = ar.player_id
+            AND c.club_id = 1
+            AND c.start_date <= ar.start_date
+            AND c.end_date >= ar.start_date
+      )
+  )
+ORDER BY ar.start_date DESC, ar.record_id DESC;
+
+-- 10h. Matchday Selection Roster for an Upcoming Fixture Using NOT EXISTS
+-- Sample: club_id = 1 (Barcelona) on the upcoming Barcelona vs Real Madrid match (match_id = 4).
+-- JOIN CONTRACT checks inclusive coverage on m.match_date; NOT EXISTS checks AVAILABILITY_RECORD
+-- so an open incident (actual_return IS NULL) or overlapping absence blocks selection.
+SELECT
+    p.player_id,
+    p.name,
+    p.position,
+    c.jersey_no,
+    NOT EXISTS (
+        SELECT 1
+        FROM AVAILABILITY_RECORD AS ar
+        WHERE ar.player_id = p.player_id
+          AND ar.start_date <= m.match_date
+          AND (ar.actual_return IS NULL OR ar.actual_return > m.match_date)
+    ) AS is_available
+FROM `MATCH` AS m
+JOIN CONTRACT AS c
+    ON c.club_id = 1
+   AND c.start_date <= m.match_date
+   AND c.end_date >= m.match_date
+JOIN PLAYER AS p
+    ON p.player_id = c.player_id
+WHERE m.match_id = 4
+ORDER BY c.jersey_no ASC, p.name ASC;
+
+
+-- ============================================================
+-- FEATURE 5: SQUAD SELECTION, PERFORMANCE & PLAYER STATS (READ-ONLY)
+-- ============================================================
+
+-- 10i. View One Side's Saved Squad & Performance on a Match
+-- Sample: match_id = 1 (completed Barcelona 2-1 Real Madrid), side = 'Home' (Barcelona).
+-- JOIN PLAYER resolves names without relying on today's current contract roster.
+SELECT
+    pi.player_id,
+    p.name,
+    pi.side,
+    pi.lineup_role,
+    pi.position_played,
+    pi.minutes_played,
+    pi.goals,
+    pi.assists,
+    pi.yellow_cards,
+    pi.red_cards
+FROM PLAYS_IN AS pi
+JOIN PLAYER AS p ON p.player_id = pi.player_id
+WHERE pi.match_id = 1
+  AND pi.side = 'Home'
+ORDER BY FIELD(pi.lineup_role, 'Starter', 'Substitute'), p.name ASC;
+
+-- 10j. Compare Two Club-Linked Players' Completed Match Totals
+-- Sample: club_id = 1 (Barcelona), comparing Pedri Gonzalez (player_id = 2) and Ronald Araujo (player_id = 4).
+-- Parenthesizing the (Home OR Away) club attribution prevents mixing stats earned at another club.
+SELECT
+    p.player_id,
+    p.name,
+    p.position,
+    COALESCE(SUM(CASE WHEN pi.minutes_played > 0 THEN 1 ELSE 0 END), 0) AS appearances,
+    COALESCE(SUM(CASE WHEN pi.minutes_played > 0 AND pi.lineup_role = 'Starter' THEN 1 ELSE 0 END), 0) AS starts,
+    COALESCE(SUM(CASE WHEN pi.minutes_played > 0 AND pi.lineup_role = 'Substitute' THEN 1 ELSE 0 END), 0) AS sub_appearances,
+    COALESCE(SUM(pi.minutes_played), 0) AS total_minutes,
+    COALESCE(SUM(pi.goals), 0) AS total_goals,
+    COALESCE(SUM(pi.assists), 0) AS total_assists,
+    COALESCE(SUM(pi.yellow_cards), 0) AS total_yellow_cards,
+    COALESCE(SUM(pi.red_cards), 0) AS total_red_cards
+FROM PLAYER AS p
+LEFT JOIN (
+    SELECT pi.*
+    FROM PLAYS_IN AS pi
+    JOIN `MATCH` AS m ON m.match_id = pi.match_id
+    WHERE ((pi.side = 'Home' AND m.home_club_id = 1) OR (pi.side = 'Away' AND m.away_club_id = 1))
+      AND m.request_status = 'Accepted'
+      AND TIMESTAMP(m.match_date, m.kickoff_time) <= NOW()
+      AND m.home_score IS NOT NULL
+      AND m.away_score IS NOT NULL
+      AND pi.minutes_played IS NOT NULL
+) AS pi ON pi.player_id = p.player_id
+WHERE p.player_id IN (2, 4)
+  AND EXISTS (
+      SELECT 1
+      FROM CONTRACT AS c
+      WHERE c.player_id = p.player_id AND c.club_id = 1
+  )
+GROUP BY p.player_id, p.name, p.position
+ORDER BY p.name ASC;
+
+
+-- ============================================================
 -- SECTION B: DATA-MODIFYING QUERIES (INSERT / UPDATE / DELETE)
 -- WARNING: The queries below modify table rows. They are wrapped
 -- in comments or transactions so running this file does not

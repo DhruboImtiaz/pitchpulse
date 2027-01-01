@@ -499,3 +499,110 @@ Milestone 2 adds **5 tables** to `pitchpulse` (10 application tables total), all
    - Open **Past Session #1 (-14 days)** → point out **Ronald Araujo** (ended 5 days ago) IS on the sheet, while **Lamine Yamal** (joined 3 days ago) is NOT.
    - Open the **Unmarked Past Session (-2 days, Match Preparation)** → point out **Lamine Yamal** IS eligible and Araujo is NOT; mark attendance for the squad, click **Save Attendance**, then edit one mark from `Present` to `Late` to demonstrate upsert without duplicates.
    - Return to **Attendance Report** to show the updated percentages immediately.
+
+
+---
+
+# Milestone 3 Addendum — Injury & Player Availability (Feature 3) and Squad Selection & Performance (Feature 5)
+
+## L. Two New Database Tables, Constraints & Normalization
+
+Milestone 3 adds **2 tables** (`AVAILABILITY_RECORD` and `PLAYS_IN`), bringing PitchPulse to **12 tables** (`InnoDB`, `utf8mb4`, `utf8mb4_unicode_ci`, `ON DELETE RESTRICT`).
+
+### 1. `AVAILABILITY_RECORD`
+- **Columns (exact order):** `record_id` (`INT UNSIGNED AUTO_INCREMENT`, **PK**), `` `type` `` (`ENUM('Injury','Suspension') NOT NULL`), `description` (`VARCHAR(255) NOT NULL`), `start_date` (`DATE NOT NULL`), `expected_return` (`DATE NOT NULL`), `actual_return` (`DATE NULL DEFAULT NULL`), `player_id` (`INT UNSIGNED NOT NULL`, **FK → `PLAYER(player_id) ON DELETE RESTRICT`**).
+- **Index:** `idx_availability_player_start (player_id, start_date)` speeds up per-player history and date-based eligibility checks.
+- **Database `CHECK` constraints:**
+  - `chk_availability_description`: `CHAR_LENGTH(TRIM(description)) > 0` (no blank descriptions).
+  - `chk_availability_expected_return`: `expected_return > start_date`.
+  - `chk_availability_actual_return`: `actual_return IS NULL OR actual_return > start_date` (allows returning earlier or later than `expected_return`).
+- **Functional dependency:** `record_id → {type, description, start_date, expected_return, actual_return, player_id}` (in **3NF**; no `club_id` or stored status flag).
+
+### 2. `PLAYS_IN`
+- **Columns (exact order):** `player_id`, `match_id` (composite **PK `(player_id, match_id)`**, FKs → `PLAYER` and `` `MATCH` `` with `ON DELETE RESTRICT`), `side` (`ENUM('Home','Away')`), `lineup_role` (`ENUM('Starter','Substitute')`), `position_played` (`VARCHAR(30)`), and five nullable `TINYINT UNSIGNED` performance fields: `minutes_played`, `goals`, `assists`, `yellow_cards`, `red_cards`.
+- **Index:** `idx_plays_in_match_side (match_id, side)` speeds up reading a single club's lineup for a match.
+- **Database `CHECK` constraints:**
+  - `chk_plays_in_position`: `position_played IN ('Goalkeeper','Defender','Midfielder','Forward')`.
+  - `chk_plays_in_stats_all_or_none`: either all five performance columns are `NULL` together (pre-performance) or all five are `NOT NULL` together (recorded).
+  - `chk_plays_in_minutes`: `minutes_played <= 90`; `chk_plays_in_yellow_cards`: `yellow_cards <= 2`; `chk_plays_in_red_cards`: `red_cards <= 1`.
+  - `chk_plays_in_zero_minutes`: when `minutes_played = 0`, `goals`, `assists`, `yellow_cards`, and `red_cards` must all be `0`.
+- **Functional dependency:** `(player_id, match_id) → {side, lineup_role, position_played, minutes_played, goals, assists, yellow_cards, red_cards}` (in **3NF**; no partial or transitive dependencies, no stored club totals).
+
+---
+
+## M. Three End-to-End Form-to-Database Walkthroughs
+
+### 1. Recording an Injury (with Automatic Future Squad Cleanup)
+- **Template & Form Fields:** [templates/availability_form.html](templates/availability_form.html) submits `csrf_token`, `type` (`Injury`/`Suspension`), `description`, `start_date`, and `expected_return`.
+- **URL & Route Function:** `POST /club/players/<player_id>/availability/new` → `create_availability(player_id)` in [availability_routes.py](availability_routes.py).
+- **Session Value:** `session["user_id"]` identifies the acting club (`check_access("club")` ensures club role). Server verifies this club holds an in-force `Active` contract for `player_id` covering both today and `start_date`.
+- **SQL Operations (One Transaction):**
+  1. Locks `PLAYER` (`SELECT player_id FROM PLAYER WHERE player_id = %s FOR UPDATE`), rechecks active contract and duplicate open incident.
+  2. `INSERT INTO AVAILABILITY_RECORD (`type`, description, start_date, expected_return, actual_return, player_id) VALUES (%s, %s, %s, %s, NULL, %s)`.
+  3. Calls `cleanup_ineligible_future_selections(cursor, player_id, club_id, check_contract_only=False)` in [selection.py](selection.py), which locks affected upcoming Accepted `` `MATCH` `` rows `ORDER BY match_id ASC FOR UPDATE` and runs `DELETE FROM PLAYS_IN WHERE player_id = %s AND match_id = %s AND side = %s` for any now-ineligible upcoming selection.
+  4. `connection.commit()` (or `rollback()` on any error).
+- **Affected Rows & Resulting Page:** 1 row inserted in `AVAILABILITY_RECORD`, 0+ upcoming `PLAYS_IN` rows deleted for that player (past matches untouched). Redirects to `/club/players/<player_id>/availability` ([templates/availability_history.html](templates/availability_history.html)) with a flash showing how many selections were removed (and warning if any upcoming lineup now has 0 starters).
+
+### 2. Saving a Matchday Squad
+- **Template & Form Fields:** [templates/match_squad.html](templates/match_squad.html) submits `csrf_token` plus `role_<player_id>` (`Not selected`/`Starter`/`Substitute`) and `position_<player_id>` for each available player.
+- **URL & Route Function:** `POST /club/matches/<match_id>/squad` → `match_squad(match_id)` in [squad_routes.py](squad_routes.py).
+- **Session Value:** `session["user_id"]` verifies the club participates in `match_id` and derives `side = 'Home'` or `'Away'` on the server (never from a form field).
+- **SQL Operations (One Transaction):**
+  1. Locks `` `MATCH` `` (`SELECT ... FROM `MATCH` WHERE match_id = %s FOR UPDATE`), rechecks `Accepted` status and `TIMESTAMP(match_date, kickoff_time) > NOW()`.
+  2. Calls `get_selection_roster(cursor, club_id, match_date)` to verify contract coverage and `NOT EXISTS` availability on `match_date`; validates 1–11 starters and valid roles/positions.
+  3. `DELETE FROM PLAYS_IN WHERE match_id = %s AND side = %s` (touches ONLY this club's side).
+  4. `INSERT INTO PLAYS_IN (..., NULL, NULL, NULL, NULL, NULL)` for each selected player.
+  5. `connection.commit()` (any failure rolls back the `DELETE`, preserving the previous lineup).
+- **Affected Rows & Resulting Page:** Only this club's `PLAYS_IN` rows for `(match_id, side)` are replaced; opponent's rows are untouched. Redirects to `/club/matches/<match_id>/squad` showing updated starter/substitute counts and prefilled selections.
+
+### 3. Entering Match Performance & Viewing Player Totals
+- **Template & Form Fields:** [templates/match_performance.html](templates/match_performance.html) submits `csrf_token` and five fields per selected player: `minutes_<pid>`, `goals_<pid>`, `assists_<pid>`, `yellow_<pid>`, `red_<pid>`.
+- **URL & Route Function:** `POST /club/matches/<match_id>/performance` → `match_performance(match_id)` in [squad_routes.py](squad_routes.py), followed by `GET /club/player-stats` → `player_stats()`.
+- **Session Value:** `session["user_id"]` determines `side` (`Home`/`Away`) and fetches the side's official `team_score` from `` `MATCH` ``.
+- **SQL Operations (One Transaction):**
+  1. Locks `` `MATCH` `` (`FOR UPDATE`), confirms kicked off and both scores non-NULL, loads this side's saved `PLAYS_IN` rows, validates all 5 fields per player (whole integers, starter ≥ 1 min, unused sub 0 min + four 0s, minutes ≤ 90, yellow ≤ 2, red ≤ 1, `SUM(goals) <= team_score`, `SUM(assists) <= team_score`).
+  2. `UPDATE PLAYS_IN SET minutes_played=%s, goals=%s, assists=%s, yellow_cards=%s, red_cards=%s WHERE match_id=%s AND player_id=%s AND side=%s` for each player, then `connection.commit()`.
+- **Affected Rows & Resulting Page:** Updates only the 5 statistics columns on this side's existing `PLAYS_IN` rows (never alters role, position, side, or match score). Redirects to `/club/matches/<match_id>/performance`, and visiting `/club/player-stats` ([templates/player_stats.html](templates/player_stats.html)) aggregates those rows via `GROUP BY pi.player_id` and `SUM(CASE WHEN pi.minutes_played > 0 ...)`.
+
+---
+
+## N. 11 Milestone 3 Viva Questions & Short Answers
+
+1. **Why does one player have many availability records?**
+   A player can suffer multiple injuries or suspensions across their career (and even overlapping ones at the same time). Storing one row per incident in `AVAILABILITY_RECORD` preserves complete history without overwriting earlier events.
+2. **Why are `expected_return` and `actual_return` separate? Why is `NULL` useful?**
+   `expected_return` is the initial medical or disciplinary estimate, while `actual_return` is the real date the player returned (which may be earlier or later). `actual_return IS NULL` cleanly means the incident is still open and continues blocking selection even if `expected_return` has already passed (overdue).
+3. **Why does selection check the contract on the match date?**
+   Because `PLAYER` has no `club_id`, and a match may be in the future (when a scheduled contract has begun or a current one has expired) or in the past (when a now-ended player still represented the club). Checking `c.start_date <= match_date AND c.end_date >= match_date` handles past, present, and future fixtures accurately.
+4. **How does `NOT EXISTS` handle two overlapping incidents?**
+   `NOT EXISTS (SELECT 1 FROM AVAILABILITY_RECORD ar WHERE ar.player_id = p.player_id AND ar.start_date <= D AND (ar.actual_return IS NULL OR ar.actual_return > D))` returns `0` (unavailable) if **any** incident blocks date `D`, without multiplying player rows. Closing one incident still leaves the player blocked if a second overlapping incident remains open.
+5. **Why is `(player_id, match_id)` the primary key in `PLAYS_IN`?**
+   `PLAYS_IN` resolves the Many-to-Many relationship between `PLAYER` and `` `MATCH` ``, and the composite primary key enforces at the database level that a player can appear at most once per match (including preventing the same player from being listed on both sides).
+6. **How do we know the player's club for a past match without adding `club_id`?**
+   `PLAYS_IN.side` (`'Home'` or `'Away'`) combined with `` `MATCH`.home_club_id `` and `` `MATCH`.away_club_id `` uniquely identifies which club the player represented: `(pi.side = 'Home' AND m.home_club_id = club_id) OR (pi.side = 'Away' AND m.away_club_id = club_id)`.
+7. **Why is `position_played` separate from `PLAYER.position`?**
+   `PLAYER.position` is the player's usual/primary position, whereas in a specific match a coach may play a Midfielder as a Forward or Defender. Storing `position_played` in `PLAYS_IN` records their actual tactical role in that fixture.
+8. **How does the server prevent one club from overwriting the other side?**
+   The server ignores any submitted `side` or `club_id`, derives `side` strictly from `session["user_id"]` compared to `home_club_id`/`away_club_id`, and scopes both `DELETE FROM PLAYS_IN WHERE match_id = %s AND side = %s` and `UPDATE PLAYS_IN ... WHERE match_id = %s AND player_id = %s AND side = %s` to that derived side.
+9. **Why are `DELETE` and `INSERT` part of one transaction?**
+   When replacing a club's upcoming lineup, deleting the old rows and inserting the new rows inside one transaction guarantees atomicity: if any `INSERT` fails (e.g., constraint violation or DB error), `connection.rollback()` restores the previous lineup so the club is never left with an empty or half-saved squad.
+10. **What is the difference between an unrecorded row, an unused substitute, and a player who played but scored zero?**
+    - **Unrecorded row:** All five performance columns are `NULL` — excluded from player stats (`No recorded stats`).
+    - **Unused substitute:** `minutes_played = 0` and `goals = assists = yellow_cards = red_cards = 0` — performance is recorded, but `minutes_played > 0` is false so it does **not** count as an appearance.
+    - **Played with zero goals:** `minutes_played > 0` (e.g. `90`) and `goals = 0` — counts as 1 appearance (start or sub appearance) with 90 minutes and 0 goals.
+11. **How do `GROUP BY` and `SUM(CASE WHEN ...)` produce the comparison?**
+    `GROUP BY pi.player_id` collapses all completed, club-attributed `PLAYS_IN` rows for each player into one summary row. Conditional sums like `SUM(CASE WHEN pi.minutes_played > 0 THEN 1 ELSE 0 END)` count true appearances, starts, and substitute appearances in one pass, while `SUM(pi.goals)` and `SUM(pi.minutes_played)` total the numeric stats.
+
+---
+
+## O. Three-Minute Milestone 3 Demonstration Script (Fresh Seed)
+
+1. **Inspect Injury & Save Upcoming Squad (Barcelona — `barcelona@example.com` / `password123`):**
+   - Open **Availability** → show **Lamine Yamal** is `Unavailable` (`Hamstring strain during training`, open injury with `actual_return IS NULL`).
+   - Open **My Matches** → click **Squad** on the upcoming **Barcelona vs Real Madrid** fixture → show Yamal in the **Unavailable** section (cannot be selected), and save a small squad with **Marc-Andre ter Stegen** (`Starter`, `Goalkeeper`) and **Pedri Gonzalez** (`Starter`, `Midfielder`).
+2. **Mark Returned & Reselect Without Affecting Opponent:**
+   - Open **Availability** → click **History** for Lamine Yamal → submit **Mark Returned** with today's date.
+   - Reopen **Squad** for the same upcoming Barcelona vs Real Madrid match → select **Lamine Yamal** as a `Substitute` (`Forward`) and save. *(Note that saving Barcelona's `Home` side never alters Real Madrid's `Away` side.)*
+3. **Compare Barcelona Players & Enter Real Madrid Performance:**
+   - Open **Player Stats** → compare **Pedri Gonzalez** vs **Ronald Araujo** (from the completed Barcelona `2-1` Real Madrid fixture: Pedri has 1 start, 90 min, 2 goals; Araujo has 1 sub appearance, 20 min, 1 assist, 1 yellow).
+   - Log out and log in as **Real Madrid** (`realmadrid@example.com` / `password123`) → open **My Matches** → click **Performance** on the completed **Barcelona 2–1 Real Madrid** fixture → enter stats for Courtois (`90, 0, 0, 0, 0`), Bellingham (`90, 1, 0, 1, 0`), and Vinicius (`0, 0, 0, 0, 0` as unused sub) → save, then open **Player Stats** to show updated Madrid totals (Vinicius = 0 appearances) and verify the official `2-1` score was never changed.

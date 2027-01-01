@@ -19,6 +19,7 @@
                             <th>Venue</th>
                             <th class="text-end">Ticket Price</th>
                             <th class="text-end">Capacity</th>
+                            <th>Action</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -31,6 +32,9 @@
                                 <td>{{ match.venue }}</td>
                                 <td class="text-end">${{ match.ticket_price | format_money }}</td>
                                 <td class="text-end">{{ match.capacity }}</td>
+                                <td>
+                                    <a href="{{ url_for('squad.match_squad', match_id=match.match_id) }}" class="btn btn-pitch btn-sm">Squad</a>
+                                </td>
                             </tr>
                         {% endfor %}
                     </tbody>
@@ -67,13 +71,16 @@
                                 <td>{{ match.away_club_name }}</td>
                                 <td>{{ match.venue }}</td>
                                 <td>
-                                    {% if match.home_club_id == club_id %}
-                                        <a href="{{ url_for('club.record_result', match_id=match.match_id) }}" class="btn btn-pitch btn-sm">
-                                            Record Result
-                                        </a>
-                                    {% else %}
-                                        <span class="text-muted small">Waiting for home club</span>
-                                    {% endif %}
+                                    <div class="d-flex gap-1 flex-wrap align-items-center">
+                                        <a href="{{ url_for('squad.match_squad', match_id=match.match_id) }}" class="btn btn-outline-secondary btn-sm">View Squad</a>
+                                        {% if match.home_club_id == club_id %}
+                                            <a href="{{ url_for('club.record_result', match_id=match.match_id) }}" class="btn btn-pitch btn-sm">
+                                                Record Result
+                                            </a>
+                                        {% else %}
+                                            <span class="text-muted small">Waiting for home club</span>
+                                        {% endif %}
+                                    </div>
                                 </td>
                             </tr>
                         {% endfor %}
@@ -100,6 +107,7 @@
                             <th class="text-center">Score</th>
                             <th>Away Club</th>
                             <th>Venue</th>
+                            <th>Actions</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -113,6 +121,12 @@
                                 </td>
                                 <td><strong>{{ match.away_club_name }}</strong></td>
                                 <td>{{ match.venue }}</td>
+                                <td>
+                                    <div class="d-flex gap-1 flex-wrap">
+                                        <a href="{{ url_for('squad.match_squad', match_id=match.match_id) }}" class="btn btn-outline-secondary btn-sm">View Squad</a>
+                                        <a href="{{ url_for('squad.match_performance', match_id=match.match_id) }}" class="btn btn-pitch btn-sm">Performance</a>
+                                    </div>
+                                </td>
                             </tr>
                         {% endfor %}
                     </tbody>

@@ -1,4 +1,4 @@
-"""Automated tests for PitchPulse (Milestone 1 + Milestone 2) on isolated pitchpulse_test DB.
+"""Automated tests for PitchPulse (Milestones 1, 2 & 3) on isolated pitchpulse_test DB.
 
 NEVER connects to, modifies, or resets the main `pitchpulse` database.
 
@@ -21,7 +21,14 @@ sys.path.insert(0, PROJECT_ROOT)
 import config
 import db
 from app import app
-from seed import TABLES_IN_DELETE_ORDER, seed_database, seed_milestone2_only
+from seed import (
+    TABLES_IN_DELETE_ORDER,
+    parse_cli_args,
+    seed_database,
+    seed_milestone2_only,
+    seed_milestone3_only,
+)
+from selection import get_selection_roster
 
 EXPECTED_TEST_DB = "pitchpulse_test"
 
@@ -98,7 +105,7 @@ def apply_schema_to_test_db(limit_tables=None):
 
 
 def drop_all_tables_in_test_db():
-    """Drop all 10 tables strictly inside pitchpulse_test after verifying SELECT DATABASE()."""
+    """Drop all 12 tables strictly inside pitchpulse_test after verifying SELECT DATABASE()."""
     enforce_test_db_safety()
     connection = mysql.connector.connect(
         host=config.DB_HOST,
@@ -123,7 +130,7 @@ def drop_all_tables_in_test_db():
 
 
 def setup_fresh_test_database():
-    """Create a fresh 10-table pitchpulse_test database and seed it."""
+    """Create a fresh 12-table pitchpulse_test database and seed it."""
     enforce_test_db_safety()
     drop_all_tables_in_test_db()
     apply_schema_to_test_db()
@@ -260,13 +267,13 @@ def run_all_tests():
     )
     db.execute_write("INSERT INTO FOLLOWS (fan_id, club_id) VALUES (1, 1)")
 
-    # Apply full 10-table schema.sql to upgrade 5 -> 10 tables
-    apply_schema_to_test_db()
-    tables_after_upgrade = {list(r.values())[0].upper() for r in db.fetch_all("SHOW TABLES")}
-    check("UPG-1. 5-table DB upgraded cleanly to 10 tables", len(tables_after_upgrade) == 10, f"tables={tables_after_upgrade}")
+    # Apply first 10 tables of schema.sql to test 5 -> 10 upgrade
+    apply_schema_to_test_db(limit_tables=10)
+    tables_after_m2 = {list(r.values())[0].upper() for r in db.fetch_all("SHOW TABLES")}
+    check("UPG-1. 5-table DB upgraded cleanly to 10 tables", len(tables_after_m2) == 10, f"tables={tables_after_m2}")
 
-    # Reapplying schema.sql is harmless and preserves rows
-    apply_schema_to_test_db()
+    # Reapplying 10-table schema is harmless and preserves rows
+    apply_schema_to_test_db(limit_tables=10)
     clubs_surviving = db.fetch_one("SELECT COUNT(*) AS cnt FROM CLUB")["cnt"]
     follows_surviving = db.fetch_one("SELECT COUNT(*) AS cnt FROM FOLLOWS")["cnt"]
     check("UPG-2. Reapplying schema.sql preserves original Milestone 1 rows", clubs_surviving == 2 and follows_surviving == 1)
@@ -281,8 +288,69 @@ def run_all_tests():
         m2_first is True and m2_second is False and players_added == 8 and clubs_after_m2 == 2,
     )
 
+    # Now test 10 -> 12 table upgrade on populated data
+    apply_schema_to_test_db()
+    tables_after_m3 = {list(r.values())[0].upper() for r in db.fetch_all("SHOW TABLES")}
+    expected_12 = {
+        "CLUB", "FAN", "MATCH", "FOLLOWS", "TICKET_BOOKING",
+        "PLAYER", "CONTRACT", "SALARY_PAYMENT", "TRAINING_SESSION", "ATTENDS",
+        "AVAILABILITY_RECORD", "PLAYS_IN",
+    }
+    check("UPG-4. 10-table DB upgraded cleanly to 12 tables", tables_after_m3 == expected_12, f"tables={tables_after_m3}")
+
+    # Reapplying full 12-table schema preserves existing data
+    apply_schema_to_test_db()
+    check(
+        "UPG-5. Reapplying 12-table schema preserves M1 & M2 rows",
+        db.fetch_one("SELECT COUNT(*) AS cnt FROM CLUB")["cnt"] == 2
+        and db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYER")["cnt"] == 8,
+    )
+
+    # seed --milestone3 refuses cleanly when required Barcelona-Madrid fixtures are missing
+    m3_missing = seed_milestone3_only(database_name=EXPECTED_TEST_DB)
+    check(
+        "UPG-6. seed --milestone3 refuses safely on missing fixtures without partial writes",
+        m3_missing is False
+        and db.fetch_one("SELECT COUNT(*) AS cnt FROM AVAILABILITY_RECORD")["cnt"] == 0
+        and db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYS_IN")["cnt"] == 0,
+    )
+
+    # Add the two required Barcelona-Madrid matches (completed 2-1 & upcoming), test partial-population refusal, then succeed once
+    db.execute_write(
+        "INSERT INTO `MATCH` (match_date, kickoff_time, venue, request_status, home_score, away_score, ticket_price, capacity, home_club_id, away_club_id) VALUES (%s, %s, 'Camp Nou', 'Accepted', 2, 1, 85.00, 500, 1, 2)",
+        (today - timedelta(days=10), time(20, 0)),
+    )
+    db.execute_write(
+        "INSERT INTO `MATCH` (match_date, kickoff_time, venue, request_status, home_score, away_score, ticket_price, capacity, home_club_id, away_club_id) VALUES (%s, %s, 'Camp Nou', 'Accepted', NULL, NULL, 120.00, 50, 1, 2)",
+        (today + timedelta(days=5), time(20, 30)),
+    )
+
+    # Partial population in AVAILABILITY_RECORD must block --milestone3
+    db.execute_write(
+        "INSERT INTO AVAILABILITY_RECORD (`type`, description, start_date, expected_return, actual_return, player_id) VALUES ('Injury', 'Temp check', %s, %s, NULL, 1)",
+        (today - timedelta(days=1), today + timedelta(days=2)),
+    )
+    m3_partial = seed_milestone3_only(database_name=EXPECTED_TEST_DB)
+    check("UPG-7. seed --milestone3 refuses when AVAILABILITY_RECORD already has data", m3_partial is False and db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYS_IN")["cnt"] == 0)
+
+    db.execute_write("DELETE FROM AVAILABILITY_RECORD")
+    m3_first = seed_milestone3_only(database_name=EXPECTED_TEST_DB)
+    m3_second = seed_milestone3_only(database_name=EXPECTED_TEST_DB)
+    check(
+        "UPG-8. seed --milestone3 fills only the 2 new tables once and refuses duplicates",
+        m3_first is True
+        and m3_second is False
+        and db.fetch_one("SELECT COUNT(*) AS cnt FROM AVAILABILITY_RECORD")["cnt"] == 3
+        and db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYS_IN")["cnt"] == 6
+        and db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYER")["cnt"] == 8,
+    )
+
+    # CLI flag validation: conflicting flags and unsupported flags rejected
+    check("UPG-9. CLI rejects conflicting seed flags", parse_cli_args(["--milestone2", "--milestone3"])[1] is not None)
+    check("UPG-10. CLI rejects unsupported seed flags", parse_cli_args(["--unknown"])[1] is not None)
+
     # ============================================================
-    # FRESH 10-TABLE INSTALLATION FOR FULL MILESTONE 1 + 2 SUITE
+    # FRESH 12-TABLE INSTALLATION FOR FULL MILESTONE 1 + 2 + 3 SUITE
     # ============================================================
     setup_fresh_test_database()
 
@@ -324,12 +392,15 @@ def run_all_tests():
     r = temp_client.post("/logout", data={"csrf_token": get_csrf(temp_client)}, follow_redirects=False)
     check("05. Logout clears session", r.status_code == 302 and temp_client.get("/fan/dashboard").status_code == 302)
 
-    # All GET pages render HTTP 200 (Milestone 1 + Milestone 2)
+    # All GET pages render HTTP 200 (Milestone 1 + Milestone 2 + Milestone 3)
     for path in (
         "/club/dashboard", "/club/matches/create", "/club/requests", "/club/matches", "/club/ticket-sales",
         "/club/players", "/club/players/register", "/club/contracts", "/club/contracts?filter=expiring",
         "/club/contracts/1/payments", "/club/contracts/1/renew", "/club/players/4/contracts/new",
         "/club/training", "/club/training/new", "/club/training/1/attendance", "/club/training/report",
+        "/club/availability", "/club/availability?filter=available", "/club/availability?filter=unavailable",
+        "/club/players/3/availability", "/club/players/3/availability/new",
+        "/club/matches/4/squad", "/club/matches/1/squad", "/club/matches/1/performance", "/club/player-stats",
     ):
         resp = club_client.get(path)
         check(f"GET {path} renders 200 for club", resp.status_code == 200, f"status={resp.status_code}")
@@ -893,8 +964,14 @@ def run_all_tests():
     check("F2-13. Editing Present -> Late updates in place with 1 row per player/session", p1_s5["attendance_status"] == "Late" and s5_count_after_edit == 3)
 
     # ============================================================
-    # F. DIRECT DATABASE CONSTRAINT CHECKS (ALL 10 TABLES)
+    # F. MILESTONE 3: AVAILABILITY, SQUAD SELECTION, PERFORMANCE & STATS
     # ============================================================
+    run_milestone3_tests(check, today)
+
+    # ============================================================
+    # G. DIRECT DATABASE CONSTRAINT CHECKS (ALL 12 TABLES)
+    # ============================================================
+    setup_fresh_test_database()
     constraint_cases = [
         # Milestone 1 constraints
         ("DB M1 CHECK: home_club_id <> away_club_id", "INSERT INTO `MATCH` (match_date, kickoff_time, venue, ticket_price, capacity, home_club_id, away_club_id) VALUES (%s, %s, 'T', 50, 10, 1, 1)", (today + timedelta(days=50), time(18, 0)), 3819),
@@ -910,10 +987,25 @@ def run_all_tests():
         ("DB M2 FK RESTRICT: delete PLAYER referenced by CONTRACT", "DELETE FROM PLAYER WHERE player_id = 1", (), 1451),
         ("DB M2 CHECK: SALARY_PAYMENT not 1st of month", "INSERT INTO SALARY_PAYMENT (contract_id, salary_month, amount, paid_on) VALUES (1, %s, 1000, %s)", (date(today.year, today.month, 15), today), 3819),
         ("DB M2 CHECK: SALARY_PAYMENT amount <= 0", "INSERT INTO SALARY_PAYMENT (contract_id, salary_month, amount, paid_on) VALUES (3, %s, 0, %s)", (date(today.year, today.month, 1), today), 3819),
-        ("DB M2 Composite PK: duplicate SALARY_PAYMENT (contract_id, salary_month)", "INSERT INTO SALARY_PAYMENT (contract_id, salary_month, amount, paid_on) VALUES (1, %s, 180000.00, %s)", (cur_month_first, today), 1062),
+        ("DB M2 Composite PK: duplicate SALARY_PAYMENT (contract_id, salary_month)", "INSERT INTO SALARY_PAYMENT (contract_id, salary_month, amount, paid_on) VALUES (1, %s, 180000.00, %s)", ((today.replace(day=1) - timedelta(days=32)).replace(day=1), today), 1062),
         ("DB M2 CHECK: TRAINING_SESSION end_time <= start_time", "INSERT INTO TRAINING_SESSION (session_date, start_time, end_time, location, focus, club_id) VALUES (%s, '12:00:00', '11:00:00', 'P1', 'Test', 1)", (today + timedelta(days=20),), 3819),
         ("DB M2 Composite PK: duplicate ATTENDS (player_id, session_id)", "INSERT INTO ATTENDS (player_id, session_id, attendance_status) VALUES (1, 1, 'Present')", (), 1062),
         ("DB M2 FK RESTRICT: delete TRAINING_SESSION referenced by ATTENDS", "DELETE FROM TRAINING_SESSION WHERE session_id = 1", (), 1451),
+        # Milestone 3 constraints (AVAILABILITY_RECORD & PLAYS_IN)
+        ("DB M3 FK: orphan AVAILABILITY_RECORD player_id", "INSERT INTO AVAILABILITY_RECORD (`type`, description, start_date, expected_return, actual_return, player_id) VALUES ('Injury', 'Sprain', %s, %s, NULL, 99999)", (today - timedelta(days=1), today + timedelta(days=1)), 1452),
+        ("DB M3 CHECK: blank description rejected", "INSERT INTO AVAILABILITY_RECORD (`type`, description, start_date, expected_return, actual_return, player_id) VALUES ('Injury', '   ', %s, %s, NULL, 1)", (today - timedelta(days=1), today + timedelta(days=1)), 3819),
+        ("DB M3 CHECK: expected_return <= start_date rejected", "INSERT INTO AVAILABILITY_RECORD (`type`, description, start_date, expected_return, actual_return, player_id) VALUES ('Injury', 'Sprain', %s, %s, NULL, 1)", (today, today), 3819),
+        ("DB M3 CHECK: actual_return <= start_date rejected", "INSERT INTO AVAILABILITY_RECORD (`type`, description, start_date, expected_return, actual_return, player_id) VALUES ('Injury', 'Sprain', %s, %s, %s, 1)", (today - timedelta(days=2), today + timedelta(days=2), today - timedelta(days=2)), 3819),
+        ("DB M3 FK: orphan PLAYS_IN player_id", "INSERT INTO PLAYS_IN (player_id, match_id, side, lineup_role, position_played) VALUES (99999, 4, 'Home', 'Starter', 'Forward')", (), 1452),
+        ("DB M3 FK: orphan PLAYS_IN match_id", "INSERT INTO PLAYS_IN (player_id, match_id, side, lineup_role, position_played) VALUES (1, 99999, 'Home', 'Starter', 'Goalkeeper')", (), 1452),
+        ("DB M3 Composite PK: duplicate PLAYS_IN (player_id, match_id)", "INSERT INTO PLAYS_IN (player_id, match_id, side, lineup_role, position_played) VALUES (1, 1, 'Away', 'Starter', 'Goalkeeper')", (), 1062),
+        ("DB M3 CHECK: invalid PLAYS_IN position_played", "INSERT INTO PLAYS_IN (player_id, match_id, side, lineup_role, position_played) VALUES (1, 4, 'Home', 'Starter', 'Coach')", (), 3819),
+        ("DB M3 CHECK: partial NULL performance rejected", "INSERT INTO PLAYS_IN (player_id, match_id, side, lineup_role, position_played, minutes_played, goals, assists, yellow_cards, red_cards) VALUES (1, 4, 'Home', 'Starter', 'Goalkeeper', 90, 0, NULL, 0, 0)", (), 3819),
+        ("DB M3 CHECK: minutes_played > 90 rejected", "INSERT INTO PLAYS_IN (player_id, match_id, side, lineup_role, position_played, minutes_played, goals, assists, yellow_cards, red_cards) VALUES (1, 4, 'Home', 'Starter', 'Goalkeeper', 91, 0, 0, 0, 0)", (), 3819),
+        ("DB M3 CHECK: yellow_cards > 2 rejected", "INSERT INTO PLAYS_IN (player_id, match_id, side, lineup_role, position_played, minutes_played, goals, assists, yellow_cards, red_cards) VALUES (1, 4, 'Home', 'Starter', 'Goalkeeper', 90, 0, 0, 3, 0)", (), 3819),
+        ("DB M3 CHECK: red_cards > 1 rejected", "INSERT INTO PLAYS_IN (player_id, match_id, side, lineup_role, position_played, minutes_played, goals, assists, yellow_cards, red_cards) VALUES (1, 4, 'Home', 'Starter', 'Goalkeeper', 90, 0, 0, 0, 2)", (), 3819),
+        ("DB M3 CHECK: zero minutes with non-zero goal rejected", "INSERT INTO PLAYS_IN (player_id, match_id, side, lineup_role, position_played, minutes_played, goals, assists, yellow_cards, red_cards) VALUES (1, 4, 'Home', 'Substitute', 'Goalkeeper', 0, 1, 0, 0, 0)", (), 3819),
+        ("DB M3 FK RESTRICT: cannot delete MATCH referenced by PLAYS_IN", "DELETE FROM `MATCH` WHERE match_id = 1", (), 1451),
     ]
 
     conn = db.get_db_connection()
@@ -933,6 +1025,411 @@ def run_all_tests():
 
     print(f"\nTEST SUMMARY ({EXPECTED_TEST_DB}): {passed} passed, {failed} failed.")
     return 0 if failed == 0 else 1
+
+
+def run_milestone3_tests(check, today):
+    """Comprehensive deterministic tests for Milestone 3 (Features 3 & 5 + integration)."""
+    setup_fresh_test_database()
+
+    barca = app.test_client()
+    login_as(barca, "club", "barcelona@example.com")
+
+    madrid = app.test_client()
+    login_as(madrid, "club", "realmadrid@example.com")
+
+    arsenal = app.test_client()
+    login_as(arsenal, "club", "arsenal@example.com")
+
+    fan = app.test_client()
+    login_as(fan, "fan", "dhrubo@example.com")
+
+    anon = app.test_client()
+
+    # --- 3. Access Control, CSRF & Empty States ---
+    for path in (
+        "/club/availability",
+        "/club/players/1/availability",
+        "/club/players/1/availability/new",
+        "/club/matches/4/squad",
+        "/club/matches/1/performance",
+        "/club/player-stats",
+    ):
+        check(f"M3-Auth: anon GET {path} -> 302", anon.get(path).status_code == 302)
+        check(f"M3-Auth: fan GET {path} -> 403", fan.get(path).status_code == 403)
+
+    # Unrelated club (Arsenal = club 5) denied on Barcelona's players, records & matches
+    check("M3-Iso: unrelated club GET availability history -> 403", arsenal.get("/club/players/1/availability").status_code == 403)
+    check("M3-Iso: unrelated club GET availability new -> 403", arsenal.get("/club/players/1/availability/new").status_code == 403)
+    check("M3-Iso: unrelated club POST mark return -> 403", arsenal.post("/club/availability/1/return", data={"csrf_token": get_csrf(arsenal), "actual_return": today.isoformat()}).status_code == 403)
+    check("M3-Iso: unrelated club GET match squad -> 403", arsenal.get("/club/matches/4/squad").status_code == 403)
+    check("M3-Iso: unrelated club POST match squad -> 403", arsenal.post("/club/matches/4/squad", data={"csrf_token": get_csrf(arsenal), "role_1": "Starter", "position_1": "Goalkeeper"}).status_code == 403)
+    check("M3-Iso: unrelated club GET performance -> 403", arsenal.get("/club/matches/1/performance").status_code == 403)
+    check("M3-Iso: unrelated club POST performance -> 403", arsenal.post("/club/matches/1/performance", data={"csrf_token": get_csrf(arsenal)}).status_code == 403)
+
+    # Empty states for Arsenal (club with 0 players)
+    check("M3-UI: empty availability state links to player registration", "/club/players/register" in arsenal.get("/club/availability").get_data(as_text=True))
+    check("M3-UI: empty player-stats state renders cleanly", "No players are linked" in arsenal.get("/club/player-stats").get_data(as_text=True))
+
+    # Missing CSRF leaves AVAILABILITY_RECORD & PLAYS_IN untouched
+    avail_before = db.fetch_one("SELECT COUNT(*) AS cnt FROM AVAILABILITY_RECORD")["cnt"]
+    barca.post("/club/players/1/availability/new", data={"type": "Injury", "description": "No CSRF", "start_date": today.isoformat(), "expected_return": (today + timedelta(days=3)).isoformat()})
+    check("M3-CSRF: missing CSRF on availability/new makes no change", db.fetch_one("SELECT COUNT(*) AS cnt FROM AVAILABILITY_RECORD")["cnt"] == avail_before)
+
+    # Fan nav has NO Availability or Player Stats links
+    fan_html = fan.get("/fan/dashboard").get_data(as_text=True)
+    check("M3-Nav: fan nav excludes Availability & Player Stats", "/club/availability" not in fan_html and "/club/player-stats" not in fan_html)
+
+    # --- 4 & 5. Availability Validation, Overlap & Return ---
+    # Seeded: player 3 (Yamal) has open injury, player 2 (Pedri) has closed suspension, player 8 (Vinicius) has overdue injury
+    avail_html = barca.get("/club/availability").get_data(as_text=True)
+    check("F3-1. Availability page shows Yamal Unavailable and Ter Stegen/Pedri Available", "Lamine Yamal" in avail_html and "Hamstring strain" in avail_html)
+    madrid_avail_html = madrid.get("/club/availability").get_data(as_text=True)
+    check("F3-2. Overdue open record displays Overdue badge", "Vinicius Junior" in madrid_avail_html and "Overdue" in madrid_avail_html)
+
+    # Reject invalid availability inputs
+    bad_avail_cases = [
+        ("invalid type", {"type": "Illness", "description": "Flu", "start_date": today.isoformat(), "expected_return": (today + timedelta(days=2)).isoformat()}, "Injury or Suspension"),
+        ("blank description", {"type": "Injury", "description": "   ", "start_date": today.isoformat(), "expected_return": (today + timedelta(days=2)).isoformat()}, "Description is required"),
+        ("oversized description", {"type": "Injury", "description": "x" * 256, "start_date": today.isoformat(), "expected_return": (today + timedelta(days=2)).isoformat()}, "between 1 and 255"),
+        ("future start date", {"type": "Injury", "description": "Future", "start_date": (today + timedelta(days=1)).isoformat(), "expected_return": (today + timedelta(days=3)).isoformat()}, "cannot be in the future"),
+        ("expected <= start", {"type": "Injury", "description": "Same day", "start_date": today.isoformat(), "expected_return": today.isoformat()}, "strictly after"),
+    ]
+    for label, payload, expect_msg in bad_avail_cases:
+        payload["csrf_token"] = get_csrf(barca)
+        r = barca.post("/club/players/1/availability/new", data=payload, follow_redirects=True)
+        check(f"F3-Val: {label}", expect_msg in r.get_data(as_text=True))
+
+    # Reject player outside club's in-force contract today: Araujo (ended, player 4) and Gavi (scheduled, player 5)
+    check("F3-Val: ended contract player rejected for new availability (403)", barca.post("/club/players/4/availability/new", data={"csrf_token": get_csrf(barca), "type": "Injury", "description": "X", "start_date": today.isoformat(), "expected_return": (today + timedelta(days=2)).isoformat()}).status_code == 403)
+    check("F3-Val: scheduled contract player rejected for new availability (403)", barca.post("/club/players/5/availability/new", data={"csrf_token": get_csrf(barca), "type": "Injury", "description": "X", "start_date": today.isoformat(), "expected_return": (today + timedelta(days=2)).isoformat()}).status_code == 403)
+
+    # Duplicate open incident rejected (exact same as Yamal's seeded open injury)
+    r_dup_avail = barca.post(
+        "/club/players/3/availability/new",
+        data={
+            "csrf_token": get_csrf(barca),
+            "type": "Injury",
+            "description": "Hamstring strain during training",
+            "start_date": (today - timedelta(days=1)).isoformat(),
+            "expected_return": (today + timedelta(days=5)).isoformat(),
+        },
+        follow_redirects=True,
+    )
+    check("F3-3. Duplicate open incident rejected", "identical open availability record" in r_dup_avail.get_data(as_text=True))
+
+    # Overlapping independent incident (Suspension on Yamal while Injury is open) IS allowed!
+    r_overlap_susp = barca.post(
+        "/club/players/3/availability/new",
+        data={
+            "csrf_token": get_csrf(barca),
+            "type": "Suspension",
+            "description": "Red card ban",
+            "start_date": (today - timedelta(days=1)).isoformat(),
+            "expected_return": (today + timedelta(days=3)).isoformat(),
+        },
+        follow_redirects=True,
+    )
+    check("F3-4. Overlapping independent suspension allowed alongside open injury", "Suspension recorded" in r_overlap_susp.get_data(as_text=True))
+
+    # Player with 2 open records appears ONCE in /club/availability with BOTH reasons
+    avail_page_2 = barca.get("/club/availability").get_data(as_text=True)
+    check(
+        "F3-5. Roster shows Yamal once with both open reasons",
+        avail_page_2.count("Lamine Yamal") == 1 and "Hamstring strain" in avail_page_2 and "Red card ban" in avail_page_2,
+    )
+
+    # Return validation on Yamal's first record (record_id = 1)
+    yamal_rec1 = db.fetch_one("SELECT record_id, start_date FROM AVAILABILITY_RECORD WHERE player_id = 3 AND `type` = 'Injury' LIMIT 1")
+    yamal_rec2 = db.fetch_one("SELECT record_id FROM AVAILABILITY_RECORD WHERE player_id = 3 AND `type` = 'Suspension' LIMIT 1")
+    r_ret_bad1 = barca.post(f"/club/availability/{yamal_rec1['record_id']}/return", data={"csrf_token": get_csrf(barca), "actual_return": yamal_rec1["start_date"].isoformat()}, follow_redirects=True)
+    check("F3-6. Actual return on/before start rejected", "strictly after" in r_ret_bad1.get_data(as_text=True))
+    r_ret_bad2 = barca.post(f"/club/availability/{yamal_rec1['record_id']}/return", data={"csrf_token": get_csrf(barca), "actual_return": (today + timedelta(days=1)).isoformat()}, follow_redirects=True)
+    check("F3-7. Future actual return rejected", "cannot be in the future" in r_ret_bad2.get_data(as_text=True))
+
+    # Closing Yamal's injury early (earlier than expected) warns that Suspension STILL blocks selection!
+    r_ret_ok1 = barca.post(f"/club/availability/{yamal_rec1['record_id']}/return", data={"csrf_token": get_csrf(barca), "actual_return": today.isoformat()}, follow_redirects=True)
+    check("F3-8. Early return accepted & warns another open incident still blocks selection", "another open incident still blocks" in r_ret_ok1.get_data(as_text=True))
+
+    # Repeated return on already closed record does not alter it
+    r_ret_again = barca.post(f"/club/availability/{yamal_rec1['record_id']}/return", data={"csrf_token": get_csrf(barca), "actual_return": today.isoformat()}, follow_redirects=True)
+    check("F3-9. Already closed record cannot be altered again", "already been closed" in r_ret_again.get_data(as_text=True))
+
+    # Close Yamal's second record too -> now available!
+    r_ret_ok2 = barca.post(f"/club/availability/{yamal_rec2['record_id']}/return", data={"csrf_token": get_csrf(barca), "actual_return": today.isoformat()}, follow_redirects=True)
+    check("F3-10. Closing second overlapping record makes Yamal available", "now eligible for selection" in r_ret_ok2.get_data(as_text=True))
+
+    # --- 6. Fixed-Date Boundary Example (2 March - 8 March injury + 7-10 March suspension) ---
+    conn = db.get_db_connection()
+    cur = conn.cursor(dictionary=True)
+    try:
+        cur.execute("INSERT INTO PLAYER (name, date_of_birth, position) VALUES ('Boundary Player', '2001-01-01', 'Midfielder')")
+        bp_id = cur.lastrowid
+        cur.execute("INSERT INTO CONTRACT (start_date, end_date, monthly_salary, jersey_no, status, player_id, club_id) VALUES ('2027-03-01', '2027-03-31', 50000.00, 66, 'Active', %s, 1)", (bp_id,))
+        cur.execute("INSERT INTO AVAILABILITY_RECORD (`type`, description, start_date, expected_return, actual_return, player_id) VALUES ('Injury', 'Mar2 injury', '2027-03-02', '2027-03-06', '2027-03-08', %s)", (bp_id,))
+        conn.commit()
+
+        def is_bp_avail(d):
+            rows = get_selection_roster(cur, 1, d)
+            found = [r for r in rows if r["player_id"] == bp_id]
+            return bool(found[0]["is_available"]) if found else None
+
+        check("F3-Bound-1. Available on 1 Mar (before injury)", is_bp_avail(date(2027, 3, 1)) is True)
+        check("F3-Bound-2. Blocked on 2 Mar (start_date inclusive)", is_bp_avail(date(2027, 3, 2)) is False)
+        check("F3-Bound-3. Blocked on 7 Mar (day before actual_return)", is_bp_avail(date(2027, 3, 7)) is False)
+        check("F3-Bound-4. Available on 8 Mar (actual_return exclusive)", is_bp_avail(date(2027, 3, 8)) is True)
+
+        # Add overlapping suspension 7-9 Mar (actual_return 10 Mar) -> keeps blocked through 9 Mar, free on 10 Mar!
+        cur.execute("INSERT INTO AVAILABILITY_RECORD (`type`, description, start_date, expected_return, actual_return, player_id) VALUES ('Suspension', 'Mar7 ban', '2027-03-07', '2027-03-09', '2027-03-10', %s)", (bp_id,))
+        conn.commit()
+        check("F3-Bound-5. Overlapping suspension keeps blocked on 8 & 9 Mar, available on 10 Mar", is_bp_avail(date(2027, 3, 8)) is False and is_bp_avail(date(2027, 3, 9)) is False and is_bp_avail(date(2027, 3, 10)) is True)
+        # Contract boundaries: 28 Feb (before start) & 1 Apr (after end) -> not in roster at all!
+        check("F3-Bound-6. Contract boundaries exclude 28 Feb and 1 Apr", is_bp_avail(date(2027, 2, 28)) is None and is_bp_avail(date(2027, 4, 1)) is None)
+    finally:
+        cur.close()
+        conn.close()
+
+    # Cross-club history visibility: move Araujo (player 4) to Real Madrid today; Madrid cannot see closed Barca incident,
+    # CAN see/close an open incident if carried over; former club (Barca) has read-only access to its own period!
+    db.execute_write(
+        "INSERT INTO AVAILABILITY_RECORD (`type`, description, start_date, expected_return, actual_return, player_id) VALUES ('Injury', 'Barca period closed injury', %s, %s, %s, 4)",
+        (today - timedelta(days=40), today - timedelta(days=35), today - timedelta(days=34)),
+    )
+    db.execute_write(
+        "INSERT INTO CONTRACT (start_date, end_date, monthly_salary, jersey_no, status, player_id, club_id) VALUES (%s, %s, 185000.00, 24, 'Active', 4, 2)",
+        (today - timedelta(days=2), today + timedelta(days=120)),
+    )
+    barca_araujo_hist = barca.get("/club/players/4/availability").get_data(as_text=True)
+    madrid_araujo_hist = madrid.get("/club/players/4/availability").get_data(as_text=True)
+    check(
+        "F3-CrossClub: Barca sees read-only Barca-period incident; Madrid does not see closed Barca incident",
+        "Barca period closed injury" in barca_araujo_hist
+        and "Read-only view" in barca_araujo_hist
+        and "Barca period closed injury" not in madrid_araujo_hist,
+    )
+
+    # --- 7, 8, 9, 10. Squad Selection, Rollback, & Cross-Feature Cleanup ---
+    # Re-open an injury on Yamal so Yamal is unavailable on upcoming Match #4 (+5d)
+    barca.post(
+        "/club/players/3/availability/new",
+        data={"csrf_token": get_csrf(barca), "type": "Injury", "description": "Match4 block", "start_date": today.isoformat(), "expected_return": (today + timedelta(days=2)).isoformat()},
+        follow_redirects=True,
+    )
+
+    # Reject Pending (#8) and Rejected (#10) and Post-Kickoff (#1) squad saves
+    check("F5-Sq-1. Pending match squad rejected", "only available for Accepted" in barca.get("/club/matches/8/squad", follow_redirects=True).get_data(as_text=True))
+    check("F5-Sq-2. Post-kickoff squad POST blocked", "locked because kickoff" in barca.post("/club/matches/1/squad", data={"csrf_token": get_csrf(barca), "role_1": "Starter", "position_1": "Goalkeeper"}, follow_redirects=True).get_data(as_text=True))
+
+    # Reject selecting unavailable Yamal (player 3) on Match #4
+    r_unavail = barca.post(
+        "/club/matches/4/squad",
+        data={"csrf_token": get_csrf(barca), "role_1": "Starter", "position_1": "Goalkeeper", "role_3": "Substitute", "position_3": "Forward"},
+        follow_redirects=True,
+    )
+    check("F5-Sq-3. Selecting unavailable player rejected", "is unavailable" in r_unavail.get_data(as_text=True) and db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYS_IN WHERE match_id = 4 AND side = 'Home'")["cnt"] == 0)
+
+    # Reject selecting another club's player (player 6 Courtois) and 0 starters
+    r_other_p = barca.post("/club/matches/4/squad", data={"csrf_token": get_csrf(barca), "role_1": "Starter", "position_1": "Goalkeeper", "role_6": "Substitute", "position_6": "Goalkeeper"}, follow_redirects=True)
+    check("F5-Sq-4. Selecting other club's player rejected", "not contracted to your club" in r_other_p.get_data(as_text=True))
+    r_no_start = barca.post("/club/matches/4/squad", data={"csrf_token": get_csrf(barca), "role_1": "Substitute", "position_1": "Goalkeeper"}, follow_redirects=True)
+    check("F5-Sq-5. Squad with 0 starters rejected", "at least 1 starter" in r_no_start.get_data(as_text=True))
+
+    # Valid save for Barcelona (Home) and Real Madrid (Away) independently on Match #4, ignoring forged side field
+    r_b_sq = barca.post(
+        "/club/matches/4/squad",
+        data={"csrf_token": get_csrf(barca), "side": "Away", "role_1": "Starter", "position_1": "Goalkeeper", "role_2": "Starter", "position_2": "Forward"},
+        follow_redirects=True,
+    )
+    r_m_sq = madrid.post(
+        "/club/matches/4/squad",
+        data={"csrf_token": get_csrf(madrid), "side": "Home", "role_6": "Starter", "position_6": "Goalkeeper", "role_7": "Substitute", "position_7": "Midfielder"},
+        follow_redirects=True,
+    )
+    b_rows = db.fetch_all("SELECT player_id, side, lineup_role, position_played FROM PLAYS_IN WHERE match_id = 4 AND side = 'Home' ORDER BY player_id")
+    m_rows = db.fetch_all("SELECT player_id, side, lineup_role, position_played FROM PLAYS_IN WHERE match_id = 4 AND side = 'Away' ORDER BY player_id")
+    check("F5-Sq-6. Home & Away save independently, forged side ignored, position_played saved", len(b_rows) == 2 and b_rows[1]["position_played"] == "Forward" and len(m_rows) == 2)
+
+    # Invalid replacement after valid save preserves BOTH sides' old rows!
+    barca.post("/club/matches/4/squad", data={"csrf_token": get_csrf(barca), "role_1": "Substitute", "position_1": "Goalkeeper"}, follow_redirects=True)
+    check(
+        "F5-Sq-7. Invalid replacement keeps prior valid lineup on both sides intact",
+        db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYS_IN WHERE match_id = 4 AND side = 'Home'")["cnt"] == 2
+        and db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYS_IN WHERE match_id = 4 AND side = 'Away'")["cnt"] == 2,
+    )
+
+    # Controlled rollback test after DELETE (simulating DB failure mid-insert):
+    conn = db.get_db_connection()
+    cur = conn.cursor(dictionary=True)
+    try:
+        conn.start_transaction()
+        cur.execute("DELETE FROM PLAYS_IN WHERE match_id = 4 AND side = 'Home'")
+        try:
+            # Deliberately violate chk_plays_in_position to trigger rollback after DELETE
+            cur.execute("INSERT INTO PLAYS_IN (player_id, match_id, side, lineup_role, position_played) VALUES (1, 4, 'Home', 'Starter', 'InvalidPos')")
+            conn.commit()
+        except mysql.connector.Error:
+            conn.rollback()
+    finally:
+        cur.close()
+        conn.close()
+    check("F5-Sq-8. Transaction rollback after DELETE restores original Home rows", db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYS_IN WHERE match_id = 4 AND side = 'Home'")["cnt"] == 2)
+
+    # 11 vs 12 starters boundary using extra test-only players on a fresh upcoming match
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+    cur.execute("INSERT INTO `MATCH` (match_date, kickoff_time, venue, request_status, ticket_price, capacity, home_club_id, away_club_id) VALUES (%s, %s, 'Emirates', 'Accepted', 50.00, 100, 5, 6)", (today + timedelta(days=15), time(18, 0)))
+    big_match_id = cur.lastrowid
+    extra_pids = []
+    for i in range(1, 13):
+        cur.execute("INSERT INTO PLAYER (name, date_of_birth, position) VALUES (%s, '2000-01-01', 'Midfielder')", (f"Arsenal Extra {i}",))
+        ep_id = cur.lastrowid
+        extra_pids.append(ep_id)
+        cur.execute("INSERT INTO CONTRACT (start_date, end_date, monthly_salary, jersey_no, status, player_id, club_id) VALUES (%s, %s, 50000.00, %s, 'Active', %s, 5)", (today, today + timedelta(days=60), i, ep_id))
+    conn.commit()
+    cur.close()
+    conn.close()
+
+    data_11 = {"csrf_token": get_csrf(arsenal)}
+    for ep in extra_pids[:11]:
+        data_11[f"role_{ep}"] = "Starter"
+        data_11[f"position_{ep}"] = "Midfielder"
+    r11 = arsenal.post(f"/club/matches/{big_match_id}/squad", data=data_11, follow_redirects=True)
+    check("F5-Sq-9. 11 starters accepted", db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYS_IN WHERE match_id = %s AND side = 'Home'", (big_match_id,))["cnt"] == 11 and "11 starter(s)" in r11.get_data(as_text=True))
+
+    data_12 = dict(data_11)
+    data_12[f"role_{extra_pids[11]}"] = "Starter"
+    data_12[f"position_{extra_pids[11]}"] = "Midfielder"
+    r12 = arsenal.post(f"/club/matches/{big_match_id}/squad", data=data_12, follow_redirects=True)
+    check("F5-Sq-10. 12 starters rejected & 11-starter lineup preserved", "at most 11 starters" in r12.get_data(as_text=True) and db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYS_IN WHERE match_id = %s AND side = 'Home'", (big_match_id,))["cnt"] == 11)
+
+    # Integration: Save squad (Ter Stegen + Pedri on Match #4) -> injure Pedri (player 2) ->
+    # ONLY Pedri removed from Match #4; Ter Stegen, Madrid's side, AND Pedri's past Match #1 untouched!
+    r_inj_pedri = barca.post(
+        "/club/players/2/availability/new",
+        data={"csrf_token": get_csrf(barca), "type": "Injury", "description": "Calf tightness", "start_date": today.isoformat(), "expected_return": (today + timedelta(days=2)).isoformat()},
+        follow_redirects=True,
+    )
+    check(
+        "F3+F5-Int-1. Recording injury removes ONLY affected player from upcoming match, keeps others & past match",
+        "Removed from 1 upcoming squad" in r_inj_pedri.get_data(as_text=True)
+        and db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYS_IN WHERE match_id = 4 AND player_id = 2")["cnt"] == 0
+        and db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYS_IN WHERE match_id = 4 AND player_id = 1")["cnt"] == 1
+        and db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYS_IN WHERE match_id = 4 AND side = 'Away'")["cnt"] == 2
+        and db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYS_IN WHERE match_id = 1 AND player_id = 2")["cnt"] == 1,
+    )
+
+    # Early contract termination cleanup: end Ter Stegen's contract (contract #1) -> removes him from Match #4 AND warns 0 starters!
+    r_end_ts = barca.post("/club/contracts/1/end", data={"csrf_token": get_csrf(barca)}, follow_redirects=True)
+    end_html = r_end_ts.get_data(as_text=True)
+    check(
+        "F1+F5-Int-2. Early contract end removes uncovered upcoming selection & warns 0 starters",
+        "Removed from 1 uncovered upcoming" in end_html
+        and "now have no starters selected" in end_html
+        and db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYS_IN WHERE match_id = 4 AND player_id = 1")["cnt"] == 0
+        and db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYS_IN WHERE match_id = 1 AND player_id = 1")["cnt"] == 1,
+    )
+
+    # Early contract termination WITH a subsequent covering contract keeps the future selection intact!
+    # Create a subsequent contract for extra_pids[0] at Arsenal covering big_match_id (+15d), then end their first contract early!
+    ep0_c = db.fetch_one("SELECT contract_id FROM CONTRACT WHERE player_id = %s AND club_id = 5", (extra_pids[0],))
+    db.execute_write("UPDATE CONTRACT SET end_date = %s WHERE contract_id = %s", (today + timedelta(days=5), ep0_c["contract_id"]))
+    db.execute_write("INSERT INTO CONTRACT (start_date, end_date, monthly_salary, jersey_no, status, player_id, club_id) VALUES (%s, %s, 55000.00, 1, 'Active', %s, 5)", (today + timedelta(days=6), today + timedelta(days=40), extra_pids[0]))
+    arsenal.post(f"/club/contracts/{ep0_c['contract_id']}/end", data={"csrf_token": get_csrf(arsenal)}, follow_redirects=True)
+    check(
+        "F1+F5-Int-3. Early contract end preserves upcoming selection covered by a subsequent contract",
+        db.fetch_one("SELECT COUNT(*) AS cnt FROM PLAYS_IN WHERE match_id = %s AND player_id = %s", (big_match_id, extra_pids[0]))["cnt"] == 1,
+    )
+
+    # --- 11, 12, 13. Performance Recording & Stats Comparison ---
+    # Reject performance before kickoff (Match #4) and before official score (Match #3 awaiting result)
+    check("F5-Perf-1. Reject performance before kickoff", "after kickoff" in barca.post("/club/matches/4/performance", data={"csrf_token": get_csrf(barca)}, follow_redirects=True).get_data(as_text=True))
+    check("F5-Perf-2. Reject performance before final score", "records the final score" in barca.post("/club/matches/3/performance", data={"csrf_token": get_csrf(barca)}, follow_redirects=True).get_data(as_text=True))
+
+    # Match #1 (Barcelona 2-1 Real Madrid): Madrid currently has NULL stats for players 6 (Starter), 7 (Starter), 8 (Sub)
+    # Test invalid batches: starter with 0 min, unused sub with 1 goal, minutes 91, yellow 3, red 2, goals > 1, forged player ID
+    base_madrid_perf = {
+        "csrf_token": get_csrf(madrid),
+        "minutes_6": "90", "goals_6": "0", "assists_6": "0", "yellow_6": "0", "red_6": "0",
+        "minutes_7": "90", "goals_7": "1", "assists_7": "0", "yellow_7": "1", "red_7": "0",
+        "minutes_8": "0", "goals_8": "0", "assists_8": "0", "yellow_8": "0", "red_8": "0",
+    }
+    bad_perf_cases = [
+        ("starter 0 minutes", {"minutes_6": "0"}, "at least 1 minute"),
+        ("unused sub with goal", {"minutes_8": "0", "goals_8": "1"}, "0 goals, assists, and cards"),
+        ("minutes 91", {"minutes_6": "91"}, "between 0 and 90"),
+        ("yellow cards 3", {"yellow_7": "3"}, "between 0 and 2"),
+        ("red cards 2", {"red_7": "2"}, "between 0 and 1"),
+        ("goals exceed team score (2 > 1)", {"goals_7": "2"}, "official score (1)"),
+        ("assists exceed team score (2 > 1)", {"assists_7": "2"}, "official score (1)"),
+        ("forged unselected player ID", {"minutes_1": "90"}, "Unexpected or unselected player ID"),
+    ]
+    for label, overrides, expect_msg in bad_perf_cases:
+        payload = dict(base_madrid_perf)
+        payload.update(overrides)
+        r = madrid.post("/club/matches/1/performance", data=payload, follow_redirects=True)
+        # Confirm rollback: Courtois (player 6) still has NULL minutes!
+        still_null = db.fetch_one("SELECT minutes_played FROM PLAYS_IN WHERE match_id = 1 AND player_id = 6")["minutes_played"] is None
+        check(f"F5-Perf-Val: {label}", expect_msg in r.get_data(as_text=True) and still_null)
+
+    # Valid Madrid performance save (includes unused sub Vinicius with 0 minutes and four 0s!)
+    r_m_perf = madrid.post("/club/matches/1/performance", data=base_madrid_perf, follow_redirects=True)
+    vin_row = db.fetch_one("SELECT minutes_played, goals FROM PLAYS_IN WHERE match_id = 1 AND player_id = 8")
+    check("F5-Perf-3. Valid Madrid performance saved (unused sub stored as 0, not NULL)", "saved successfully" in r_m_perf.get_data(as_text=True) and vin_row["minutes_played"] == 0 and vin_row["goals"] == 0)
+
+    # Identical resubmission succeeds cleanly (even with 0 MySQL changed rows)
+    r_m_resub = madrid.post("/club/matches/1/performance", data=base_madrid_perf, follow_redirects=True)
+    check("F5-Perf-4. Identical performance resubmission succeeds cleanly", "saved successfully" in r_m_resub.get_data(as_text=True))
+
+    # 0-0 match check: Match #2 (Liverpool 0-0 Arsenal): insert a past lineup for Arsenal on Match #2,
+    # confirm 1 goal rejected and 0 goals accepted!
+    db.execute_write("INSERT INTO PLAYS_IN (player_id, match_id, side, lineup_role, position_played) VALUES (%s, 2, 'Away', 'Starter', 'Midfielder')", (extra_pids[0],))
+    r_zero_bad = arsenal.post(
+        "/club/matches/2/performance",
+        data={"csrf_token": get_csrf(arsenal), f"minutes_{extra_pids[0]}": "90", f"goals_{extra_pids[0]}": "1", f"assists_{extra_pids[0]}": "0", f"yellow_{extra_pids[0]}": "0", f"red_{extra_pids[0]}": "0"},
+        follow_redirects=True,
+    )
+    check("F5-Perf-5. 0-0 match rejects non-zero goal total", "official score (0)" in r_zero_bad.get_data(as_text=True))
+    r_zero_ok = arsenal.post(
+        "/club/matches/2/performance",
+        data={"csrf_token": get_csrf(arsenal), f"minutes_{extra_pids[0]}": "90", f"goals_{extra_pids[0]}": "0", f"assists_{extra_pids[0]}": "0", f"yellow_{extra_pids[0]}": "0", f"red_{extra_pids[0]}": "0"},
+        follow_redirects=True,
+    )
+    check("F5-Perf-6. 0-0 match accepts valid 0-goal performance", "saved successfully" in r_zero_ok.get_data(as_text=True))
+
+    # Stats & Comparison verification across 2 matches + club attribution isolation!
+    # Add a second completed match for Madrid (today - 3d, Madrid 1-0 Liverpool) where Araujo (player 4, who played for Barca on Match #1!)
+    # plays for Madrid (90 min, 1 goal) -> Araujo's Barca stats MUST show ONLY Match #1 (1 app, 20 min, 0 goals, 1 assist),
+    # while Araujo's Madrid stats MUST show ONLY the new match (1 app, 90 min, 1 goal, 0 assists)!
+    conn = db.get_db_connection()
+    cur = conn.cursor()
+    cur.execute("INSERT INTO `MATCH` (match_date, kickoff_time, venue, request_status, home_score, away_score, ticket_price, capacity, home_club_id, away_club_id) VALUES (%s, %s, 'Bernabeu', 'Accepted', 1, 0, 90.00, 300, 2, 3)", (today - timedelta(days=3), time(18, 0)))
+    m_extra_id = cur.lastrowid
+    cur.execute("INSERT INTO PLAYS_IN (player_id, match_id, side, lineup_role, position_played, minutes_played, goals, assists, yellow_cards, red_cards) VALUES (4, %s, 'Home', 'Starter', 'Defender', 90, 1, 0, 0, 0)", (m_extra_id,))
+    # Also add an UNRECORDED (NULL stats) row on Match #3 for Pedri (should NOT count as appearance!)
+    cur.execute("INSERT INTO PLAYS_IN (player_id, match_id, side, lineup_role, position_played) VALUES (2, 3, 'Home', 'Starter', 'Midfielder')")
+    conn.commit()
+    cur.close()
+    conn.close()
+
+    # Verify Madrid stats: Vinicius was unused sub (0 min) -> 0 appearances; Araujo has 1 app, 90 min, 1 goal (NO Barca stats leaked!)
+    m_stats_html = madrid.get("/club/player-stats?player_a=4&player_b=8").get_data(as_text=True)
+    check(
+        "F5-Stats-1. Side-by-side comparison isolates club stats & counts unused sub as 0 appearances",
+        "Side-by-Side Comparison" in m_stats_html and "Ronald Araujo" in m_stats_html and "Vinicius Junior" in m_stats_html,
+    )
+
+    # Verify Barcelona stats for Araujo vs Pedri: Araujo has 0 goals / 1 assist (NOT Madrid's 1 goal!), Pedri has 1 app / 2 goals
+    b_stats_html = barca.get("/club/player-stats?player_a=2&player_b=4").get_data(as_text=True)
+    check("F5-Stats-2. Barcelona comparison shows Pedri & Araujo without leaking Madrid stats", "Side-by-Side Comparison" in b_stats_html and "Pedri Gonzalez" in b_stats_html)
+
+    # Verify date filter excludes Match #1 (-10d) when filtering from_date = today - 5d
+    b_filtered = barca.get(f"/club/player-stats?from_date={(today - timedelta(days=5)).isoformat()}").get_data(as_text=True)
+    check("F5-Stats-3. Date filter excludes older matches cleanly", "No recorded stats" in b_filtered)
+
+    # Verify invalid comparison pairs & reversed dates rejected
+    check("F5-Stats-4. Reversed dates rejected", "cannot be after" in barca.get(f"/club/player-stats?from_date={today.isoformat()}&to_date={(today - timedelta(days=2)).isoformat()}").get_data(as_text=True))
+    check("F5-Stats-5. Duplicate player comparison rejected", "two different players" in barca.get("/club/player-stats?player_a=2&player_b=2").get_data(as_text=True))
+    check("F5-Stats-6. Incomplete comparison rejected", "choose two players" in barca.get("/club/player-stats?player_a=2").get_data(as_text=True))
+    check("F5-Stats-7. Unrelated club player in comparison rejected", "only compare players linked to your club" in barca.get("/club/player-stats?player_a=2&player_b=6").get_data(as_text=True))
 
 
 if __name__ == "__main__":

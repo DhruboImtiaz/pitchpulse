@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+{% block title %}Match Squad - PitchPulse{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <h1 class="h3 page-title mb-0">Match Squad ({{ side }} Side)</h1>
+    <div class="d-flex gap-2">
+        {% if is_locked and match.home_score is not none and match.away_score is not none %}
+            <a href="{{ url_for('squad.match_performance', match_id=match.match_id) }}" class="btn btn-pitch btn-sm">Match Performance</a>
+        {% endif %}
+        <a href="{{ url_for('club.club_matches') }}" class="btn btn-outline-secondary btn-sm">&larr; My Matches</a>
+    </div>
+</div>
+
+<div class="card shadow-sm mb-4">
+    <div class="card-body small">
+        <div class="fw-bold fs-5 mb-1">
+            {{ match.home_club_name }}
+            {% if match.home_score is not none and match.away_score is not none %}
+                <span class="score-pill mx-1">{{ match.home_score }} - {{ match.away_score }}</span>
+            {% else %}
+                vs
+            {% endif %}
+            {{ match.away_club_name }}
+        </div>
+        <div class="text-muted">
+            {{ match.match_date }} at {{ match.kickoff_time | format_time }} &middot; {{ match.venue }} &middot;
+            Side: <strong>{{ side }}</strong> &middot;
+            Saved: <strong>{{ starter_count }}</strong> starter(s), <strong>{{ sub_count }}</strong> substitute(s)
+        </div>
+    </div>
+</div>
+
+{% if is_locked %}
+    <div class="alert alert-info small">
+        Kickoff has passed — this lineup is frozen and shown in read-only mode.
+        {% if match.home_score is none or match.away_score is none %}
+            Performance entry opens after the home club records the final score.
+        {% endif %}
+    </div>
+
+    <div class="card shadow-sm">
+        <div class="card-header bg-white fw-semibold">Saved Matchday Squad</div>
+        <div class="card-body p-0">
+            {% if saved_lineup %}
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Player</th>
+                                <th>Role</th>
+                                <th>Position Played</th>
+                                <th>Usual Position</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in saved_lineup %}
+                                <tr>
+                                    <td><strong>{{ row.name }}</strong></td>
+                                    <td>
+                                        <span class="badge {% if row.lineup_role == 'Starter' %}text-bg-success{% else %}text-bg-secondary{% endif %}">
+                                            {{ row.lineup_role }}
+                                        </span>
+                                    </td>
+                                    <td>{{ row.position_played }}</td>
+                                    <td class="text-muted">{{ row.usual_position }}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <div class="p-4 text-muted">No squad was recorded for this match.</div>
+            {% endif %}
+        </div>
+    </div>
+{% else %}
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-white fw-semibold">Eligible Players on {{ match.match_date }} (1&ndash;11 Starters, Optional Substitutes)</div>
+        <div class="card-body p-0">
+            {% if available_players %}
+                <form method="post" action="{{ url_for('squad.match_squad', match_id=match.match_id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Jersey</th>
+                                    <th>Player</th>
+                                    <th>Usual Position</th>
+                                    <th>Availability</th>
+                                    <th style="width: 190px;">Lineup Role</th>
+                                    <th style="width: 190px;">Position Played</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for p in available_players %}
+                                    {% set saved = saved_by_id.get(p.player_id) %}
+                                    {% set current_role = saved.lineup_role if saved else 'Not selected' %}
+                                    {% set current_pos = saved.position_played if saved else p.position %}
+                                    <tr>
+                                        <td><strong>#{{ p.jersey_no }}</strong></td>
+                                        <td><strong>{{ p.name }}</strong></td>
+                                        <td>{{ p.position }}</td>
+                                        <td><span class="badge text-bg-success">Available</span></td>
+                                        <td>
+                                            <select name="role_{{ p.player_id }}" class="form-select form-select-sm">
+                                                <option value="Not selected" {% if current_role == 'Not selected' %}selected{% endif %}>Not selected</option>
+                                                <option value="Starter" {% if current_role == 'Starter' %}selected{% endif %}>Starter</option>
+                                                <option value="Substitute" {% if current_role == 'Substitute' %}selected{% endif %}>Substitute</option>
+                                            </select>
+                                        </td>
+                                        <td>
+                                            <select name="position_{{ p.player_id }}" class="form-select form-select-sm">
+                                                {% for pos in positions %}
+                                                    <option value="{{ pos }}" {% if current_pos == pos %}selected{% endif %}>{{ pos }}</option>
+                                                {% endfor %}
+                                            </select>
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="p-3 bg-light border-top d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <span class="small text-muted">Only selected Starters and Substitutes are stored in PLAYS_IN. Saving replaces only your side's lineup.</span>
+                        <button type="submit" class="btn btn-pitch">Save Squad</button>
+                    </div>
+                </form>
+            {% else %}
+                <div class="p-4 text-muted">
+                    No eligible available players have a contract covering {{ match.match_date }}.
+                    Squad selection is unavailable until at least one contracted player is available on the match date.
+                </div>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if unavailable_players %}
+        <div class="card shadow-sm">
+            <div class="card-header bg-white fw-semibold text-danger">Unavailable Contracted Players on {{ match.match_date }}</div>
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Jersey</th>
+                                <th>Player</th>
+                                <th>Usual Position</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for p in unavailable_players %}
+                                <tr class="text-muted">
+                                    <td>#{{ p.jersey_no }}</td>
+                                    <td>{{ p.name }}</td>
+                                    <td>{{ p.position }}</td>
+                                    <td>
+                                        <span class="badge text-bg-danger">Unavailable</span>
+                                        <a href="{{ url_for('availability.player_availability_history', player_id=p.player_id) }}" class="small ms-2">View history</a>
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    {% endif %}
+{% endif %}
+{% endblock %}

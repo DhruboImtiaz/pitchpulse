@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Record Availability Incident - PitchPulse{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-7">
+        <div class="card shadow-sm">
+            <div class="card-body p-4">
+                <h1 class="h4 page-title mb-1">Record Injury or Suspension</h1>
+                <p class="text-muted small mb-4">
+                    Player: <strong>{{ player.name }}</strong> ({{ player.position }}) &middot;
+                    Active contract: {{ contract.start_date }} to {{ contract.end_date }}.<br>
+                    An open record blocks selection until an actual return date is recorded, and automatically removes affected future squad selections.
+                </p>
+
+                <form method="post" action="{{ url_for('availability.create_availability', player_id=player.player_id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+                    <div class="mb-3">
+                        <label for="type" class="form-label fw-semibold">Incident Type</label>
+                        <select id="type" name="type" class="form-select" required>
+                            {% for rtype in record_types %}
+                                <option value="{{ rtype }}" {% if form_data.type == rtype %}selected{% endif %}>{{ rtype }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="description" class="form-label fw-semibold">Description</label>
+                        <textarea
+                            id="description"
+                            name="description"
+                            rows="3"
+                            maxlength="255"
+                            class="form-control"
+                            placeholder="e.g. Hamstring strain during training"
+                            required
+                        >{{ form_data.description }}</textarea>
+                    </div>
+
+                    <div class="row g-3 mb-4">
+                        <div class="col-md-6">
+                            <label for="start_date" class="form-label fw-semibold">Start Date (inclusive, on or before today)</label>
+                            <input
+                                id="start_date"
+                                name="start_date"
+                                type="date"
+                                class="form-control"
+                                value="{{ form_data.start_date }}"
+                                required
+                            >
+                        </div>
+                        <div class="col-md-6">
+                            <label for="expected_return" class="form-label fw-semibold">Expected Return Date (after start date)</label>
+                            <input
+                                id="expected_return"
+                                name="expected_return"
+                                type="date"
+                                class="form-control"
+                                value="{{ form_data.expected_return }}"
+                                required
+                            >
+                        </div>
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button type="submit" class="btn btn-pitch">Save Record</button>
+                        <a href="{{ url_for('availability.player_availability_history', player_id=player.player_id) }}" class="btn btn-outline-secondary">Cancel</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Availability History - PitchPulse{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <div>
+        <h1 class="h3 page-title mb-0">Availability History &mdash; {{ player.name }}</h1>
+        <div class="small text-muted">{{ player.position }}</div>
+    </div>
+    <div class="d-flex gap-2">
+        <a href="{{ url_for('availability.availability_overview') }}" class="btn btn-outline-secondary btn-sm">&larr; Availability</a>
+        {% if can_manage %}
+            <a href="{{ url_for('availability.create_availability', player_id=player.player_id) }}" class="btn btn-pitch btn-sm">+ Record Incident</a>
+        {% endif %}
+    </div>
+</div>
+
+{% if not can_manage %}
+    <div class="alert alert-info small">
+        Read-only view: showing availability records from this player's contract periods at your club.
+    </div>
+{% endif %}
+
+<div class="card shadow-sm">
+    <div class="card-body p-0">
+        {% if records %}
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Type</th>
+                            <th>Description</th>
+                            <th>Start Date</th>
+                            <th>Expected Return</th>
+                            <th>Actual Return</th>
+                            <th>State</th>
+                            {% if can_manage %}
+                                <th>Mark Returned</th>
+                            {% endif %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for rec in records %}
+                            <tr>
+                                <td>
+                                    <span class="badge {% if rec.type == 'Injury' %}text-bg-warning{% else %}text-bg-dark{% endif %}">{{ rec.type }}</span>
+                                </td>
+                                <td>{{ rec.description }}</td>
+                                <td>{{ rec.start_date }}</td>
+                                <td>{{ rec.expected_return }}</td>
+                                <td>{{ rec.actual_return if rec.actual_return else '—' }}</td>
+                                <td>
+                                    {% if rec.display_state == 'Returned' %}
+                                        <span class="badge text-bg-success">Returned</span>
+                                    {% elif rec.display_state == 'Overdue' %}
+                                        <span class="badge text-bg-danger">Overdue</span>
+                                    {% else %}
+                                        <span class="badge text-bg-warning">Open</span>
+                                    {% endif %}
+                                </td>
+                                {% if can_manage %}
+                                    <td>
+                                        {% if rec.actual_return is none %}
+                                            <form method="post" action="{{ url_for('availability.mark_returned', record_id=rec.record_id) }}" class="d-flex gap-1 align-items-center m-0">
+                                                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                                <input
+                                                    type="date"
+                                                    name="actual_return"
+                                                    class="form-control form-control-sm"
+                                                    style="width: 145px;"
+                                                    value="{{ today_iso }}"
+                                                    required
+                                                >
+                                                <button type="submit" class="btn btn-success btn-sm">Mark Returned</button>
+                                            </form>
+                                        {% else %}
+                                            <span class="text-muted small">Closed</span>
+                                        {% endif %}
+                                    </td>
+                                {% endif %}
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="p-4 text-muted">No injury or suspension records found for this player.</div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

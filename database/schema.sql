@@ -1,12 +1,13 @@
 -- ============================================================
 -- PitchPulse Database Schema (Safe Initialization & Upgrade)
 -- DBMS: MySQL 8.0.16+ (InnoDB, utf8mb4)
--- Tables (10 total):
+-- Tables (12 total):
 --   Milestone 1: CLUB, FAN, `MATCH`, FOLLOWS, TICKET_BOOKING
 --   Milestone 2: PLAYER, CONTRACT, SALARY_PAYMENT, TRAINING_SESSION, ATTENDS
+--   Milestone 3: AVAILABILITY_RECORD, PLAYS_IN
 --
 -- This script is non-destructive (uses CREATE ... IF NOT EXISTS).
--- Running it on an existing Milestone 1 database only adds the 5 missing tables
+-- Running it on an existing database only adds missing tables
 -- without modifying or deleting existing tables or rows.
 -- To intentionally wipe tables before recreating, run database/reset_db.sql first.
 -- ============================================================
@@ -233,4 +234,87 @@ CREATE TABLE IF NOT EXISTS ATTENDS (
     CONSTRAINT fk_attends_session
         FOREIGN KEY (session_id) REFERENCES TRAINING_SESSION(session_id)
         ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+-- 11. AVAILABILITY_RECORD
+-- Stores separate injury and suspension incidents per player.
+-- Blocks selection from start_date inclusive until actual_return exclusive.
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS AVAILABILITY_RECORD (
+    record_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `type` ENUM('Injury', 'Suspension') NOT NULL,
+    description VARCHAR(255) NOT NULL,
+    start_date DATE NOT NULL,
+    expected_return DATE NOT NULL,
+    actual_return DATE NULL DEFAULT NULL,
+    player_id INT UNSIGNED NOT NULL,
+    PRIMARY KEY (record_id),
+    INDEX idx_availability_player_start (player_id, start_date),
+    CONSTRAINT fk_availability_player
+        FOREIGN KEY (player_id) REFERENCES PLAYER(player_id)
+        ON DELETE RESTRICT,
+    CONSTRAINT chk_availability_description
+        CHECK (CHAR_LENGTH(TRIM(description)) > 0),
+    CONSTRAINT chk_availability_expected_return
+        CHECK (expected_return > start_date),
+    CONSTRAINT chk_availability_actual_return
+        CHECK (actual_return IS NULL OR actual_return > start_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------
+-- 12. PLAYS_IN
+-- Resolves the player-match Many-to-Many relationship (lineup + performance).
+-- One player has at most one row per match across both sides.
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS PLAYS_IN (
+    player_id INT UNSIGNED NOT NULL,
+    match_id INT UNSIGNED NOT NULL,
+    side ENUM('Home', 'Away') NOT NULL,
+    lineup_role ENUM('Starter', 'Substitute') NOT NULL,
+    position_played VARCHAR(30) NOT NULL,
+    minutes_played TINYINT UNSIGNED NULL DEFAULT NULL,
+    goals TINYINT UNSIGNED NULL DEFAULT NULL,
+    assists TINYINT UNSIGNED NULL DEFAULT NULL,
+    yellow_cards TINYINT UNSIGNED NULL DEFAULT NULL,
+    red_cards TINYINT UNSIGNED NULL DEFAULT NULL,
+    PRIMARY KEY (player_id, match_id),
+    INDEX idx_plays_in_match_side (match_id, side),
+    CONSTRAINT fk_plays_in_player
+        FOREIGN KEY (player_id) REFERENCES PLAYER(player_id)
+        ON DELETE RESTRICT,
+    CONSTRAINT fk_plays_in_match
+        FOREIGN KEY (match_id) REFERENCES `MATCH`(match_id)
+        ON DELETE RESTRICT,
+    CONSTRAINT chk_plays_in_position
+        CHECK (position_played IN ('Goalkeeper', 'Defender', 'Midfielder', 'Forward')),
+    CONSTRAINT chk_plays_in_stats_all_or_none
+        CHECK (
+            (
+                minutes_played IS NULL
+                AND goals IS NULL
+                AND assists IS NULL
+                AND yellow_cards IS NULL
+                AND red_cards IS NULL
+            )
+            OR (
+                minutes_played IS NOT NULL
+                AND goals IS NOT NULL
+                AND assists IS NOT NULL
+                AND yellow_cards IS NOT NULL
+                AND red_cards IS NOT NULL
+            )
+        ),
+    CONSTRAINT chk_plays_in_minutes
+        CHECK (minutes_played IS NULL OR minutes_played <= 90),
+    CONSTRAINT chk_plays_in_yellow_cards
+        CHECK (yellow_cards IS NULL OR yellow_cards <= 2),
+    CONSTRAINT chk_plays_in_red_cards
+        CHECK (red_cards IS NULL OR red_cards <= 1),
+    CONSTRAINT chk_plays_in_zero_minutes
+        CHECK (
+            minutes_played IS NULL
+            OR minutes_played > 0
+            OR (goals = 0 AND assists = 0 AND yellow_cards = 0 AND red_cards = 0)
+        )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Player Statistics - PitchPulse{% endblock %}
+
+{% block content %}
+<h1 class="h3 page-title mb-4">Player Performance &amp; Comparison</h1>
+
+<div class="card shadow-sm mb-4">
+    <div class="card-body">
+        <form method="get" action="{{ url_for('squad.player_stats') }}" class="row g-3 align-items-end">
+            <div class="col-md-2">
+                <label for="from_date" class="form-label fw-semibold small">From Date</label>
+                <input id="from_date" name="from_date" type="date" class="form-control form-control-sm" value="{{ from_date }}">
+            </div>
+            <div class="col-md-2">
+                <label for="to_date" class="form-label fw-semibold small">To Date</label>
+                <input id="to_date" name="to_date" type="date" class="form-control form-control-sm" value="{{ to_date }}">
+            </div>
+            <div class="col-md-3">
+                <label for="player_a" class="form-label fw-semibold small">Compare Player A</label>
+                <select id="player_a" name="player_a" class="form-select form-select-sm">
+                    <option value="">-- Optional --</option>
+                    {% for r in rows %}
+                        <option value="{{ r.player_id }}" {% if player_a == r.player_id|string %}selected{% endif %}>{{ r.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label for="player_b" class="form-label fw-semibold small">Compare Player B</label>
+                <select id="player_b" name="player_b" class="form-select form-select-sm">
+                    <option value="">-- Optional --</option>
+                    {% for r in rows %}
+                        <option value="{{ r.player_id }}" {% if player_b == r.player_id|string %}selected{% endif %}>{{ r.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2 d-flex gap-1">
+                <button type="submit" class="btn btn-pitch btn-sm flex-grow-1">Apply</button>
+                {% if from_date or to_date or player_a or player_b %}
+                    <a href="{{ url_for('squad.player_stats') }}" class="btn btn-outline-secondary btn-sm">Clear</a>
+                {% endif %}
+            </div>
+        </form>
+    </div>
+</div>
+
+{% if comparison %}
+    {% set a = comparison[0] %}
+    {% set b = comparison[1] %}
+    <div class="card shadow-sm mb-4 border-success">
+        <div class="card-header bg-white fw-semibold">Side-by-Side Comparison</div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-bordered align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Metric</th>
+                            <th class="text-center">{{ a.name }} ({{ a.position }})</th>
+                            <th class="text-center">{{ b.name }} ({{ b.position }})</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr><td>Appearances (minutes &gt; 0)</td><td class="text-center fw-semibold">{{ a.appearances }}</td><td class="text-center fw-semibold">{{ b.appearances }}</td></tr>
+                        <tr><td>Starts</td><td class="text-center">{{ a.starts }}</td><td class="text-center">{{ b.starts }}</td></tr>
+                        <tr><td>Substitute Appearances</td><td class="text-center">{{ a.sub_appearances }}</td><td class="text-center">{{ b.sub_appearances }}</td></tr>
+                        <tr><td>Total Minutes</td><td class="text-center">{{ a.total_minutes }}</td><td class="text-center">{{ b.total_minutes }}</td></tr>
+                        <tr><td>Goals</td><td class="text-center fw-bold text-success">{{ a.total_goals }}</td><td class="text-center fw-bold text-success">{{ b.total_goals }}</td></tr>
+                        <tr><td>Assists</td><td class="text-center fw-bold text-success">{{ a.total_assists }}</td><td class="text-center fw-bold text-success">{{ b.total_assists }}</td></tr>
+                        <tr><td>Yellow Cards</td><td class="text-center">{{ a.total_yellow_cards }}</td><td class="text-center">{{ b.total_yellow_cards }}</td></tr>
+                        <tr><td>Red Cards</td><td class="text-center">{{ a.total_red_cards }}</td><td class="text-center">{{ b.total_red_cards }}</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+{% endif %}
+
+<div class="card shadow-sm">
+    <div class="card-header bg-white fw-semibold">Club Player Totals (Completed Matches with Recorded Stats)</div>
+    <div class="card-body p-0">
+        {% if rows %}
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Player</th>
+                            <th>Position</th>
+                            <th class="text-end">Apps</th>
+                            <th class="text-end">Starts</th>
+                            <th class="text-end">Sub Apps</th>
+                            <th class="text-end">Minutes</th>
+                            <th class="text-end">Goals</th>
+                            <th class="text-end">Assists</th>
+                            <th class="text-end">Yellow</th>
+                            <th class="text-end">Red</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for r in rows %}
+                            <tr>
+                                <td>
+                                    <strong>{{ r.name }}</strong>
+                                    {% if not r.has_stats %}
+                                        <span class="badge text-bg-light text-muted border ms-1">No recorded stats</span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ r.position }}</td>
+                                <td class="text-end">{{ r.appearances }}</td>
+                                <td class="text-end">{{ r.starts }}</td>
+                                <td class="text-end">{{ r.sub_appearances }}</td>
+                                <td class="text-end">{{ r.total_minutes }}</td>
+                                <td class="text-end fw-semibold">{{ r.total_goals }}</td>
+                                <td class="text-end fw-semibold">{{ r.total_assists }}</td>
+                                <td class="text-end">{{ r.total_yellow_cards }}</td>
+                                <td class="text-end">{{ r.total_red_cards }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="p-4 text-muted">No players are linked to your club yet.</div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
