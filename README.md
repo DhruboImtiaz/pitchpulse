@@ -1,138 +1,77 @@
-# PitchPulse — Football Club & Fan Management System
+# PitchPulse
 
-## 1. Project Overview
-PitchPulse is an undergraduate Database Management Systems (DBMS) course project built with **Python**, **Flask**, and **MySQL 8.0.16+** using raw, parameterized SQL queries (no ORM). Everything runs locally on `127.0.0.1:5000` with locally bundled Bootstrap 5 assets (no internet connection required).
+PitchPulse is a local football management app for clubs and fans. Clubs manage their squad, fixtures and shop. Fans follow clubs, book tickets and order merchandise.
 
-Follow a form through Flask and MySQL in [One match, three features](MATCH_FLOW.md) or [How availability and squad selection connect](VIVA_GUIDE.md#m-how-availability-and-squad-selection-connect).
+Flask handles requests, Jinja renders HTML and MySQL stores the data. The Bootstrap files are bundled in `static/` so the interface works offline.
 
-## 2. Implemented Features (all nine features)
-- **Authentication (Club & Fan roles):** Role-based login against separate `CLUB` and `FAN` tables, Werkzeug password hashing, Flask session auth, server-side ownership checks, and CSRF protection on all `POST` forms.
-- **Feature 1 — Player Contracts and Salary Payments (Club only):** Current active roster with SQL-calculated age (`TIMESTAMPDIFF`), atomic player + first contract registration, subsequent non-overlapping contracts, active contract renewal, early closure (`end_date = CURDATE()`, `status = 'Ended'`, also cleaning up uncovered future squad selections), 30-day expiring contracts view, and weak-entity monthly salary payments.
-- **Feature 2 — Training and Attendance (Club only):** Single-day session scheduling with same-club overlap prevention, historical attendance sheets (`LEFT JOIN ATTENDS`), atomic batch upsert, and per-player attendance reports.
-- **Feature 3 — Injury and Player Availability (Club only):**
-  - View the current active roster's availability today (All / Available / Unavailable filter, Overdue badges, multiple open reasons displayed without duplicating players).
-  - Record injuries and suspensions (`AVAILABILITY_RECORD`) for players with an active contract today; automatically removes the player from affected upcoming `PLAYS_IN` squad selections inside the same transaction.
-  - View club-scoped incident history and record `actual_return` dates (`start_date < actual_return <= today`) without overwriting previous incidents.
-- **Feature 4 — Match Fixtures and Results (Club + Fan):** Friendly match requests (`Pending` / `Accepted` / `Rejected`), incoming request responses, club matches split into Upcoming / Awaiting Results / Completed, home-club score recording (including `0-0`), and fan fixture/result views.
-- **Feature 5 — Squad Selection and Performance (Club only):**
-  - Select matchday squads (`PLAYS_IN`) before kickoff for Accepted fixtures: **1–11 starters** plus optional substitutes (supporting small demo rosters), checking contract coverage and `NOT EXISTS` availability on `match_date`. Lineups freeze at kickoff.
-  - Record and edit per-side match performance (`minutes_played`, `goals`, `assists`, `yellow_cards`, `red_cards`) after kickoff and after the home club saves the official final score, enforcing team goal/assist caps and unused-substitute (`0` minutes, four `0`s) rules.
-  - View club-attributed player totals and compare any two club-linked players side by side with optional inclusive date filters (`from_date`, `to_date`).
-- **[Feature 6 — Scouting and Transfers](VIVA_GUIDE.md#p-scouting-and-transfers)** lets a club search players, save private notes and trial results, make offers and respond as the selling club. Accepting an offer closes competing bids for that contract. It leaves the contract itself unchanged.
-- **Feature 7 — Club Following and Fan Feed (Fan):** Explore/search clubs (`LIKE`), follow/unfollow via `FOLLOWS`, and duplicate-free personalized Fan Feed (`EXISTS`).
-- **Feature 8 — Match Ticket Booking (Club + Fan):** Upcoming fixture booking inside a row-locked MySQL transaction (`SELECT ... FOR UPDATE`), `unit_price` snapshot, booking history & cancellation, and home-club ticket sales summary.
-- **[Feature 9 — Merchandise and Jersey Orders](VIVA_GUIDE.md#q-merchandise-and-jersey-orders)** lets clubs list products, restock and track orders. Fans can order several items from one club at a time, add optional jersey printing and follow delivery.
+## Getting started
 
-### Key Date & Selection Rules
-- **Contract dates are inclusive** (`start_date <= match_date <= end_date`). Ending a contract early sets `end_date = CURDATE()`, so today remains its final covered date and a replacement can begin tomorrow.
-- **Availability blocking is `[start_date, actual_return)`:** an incident blocks selection starting on `start_date` inclusive until `actual_return` exclusive. `expected_return` is an estimate only; an open record (`actual_return IS NULL`) still blocks selection even past `expected_return`.
-- **Kickoff freezes lineups:** post-kickoff squads are read-only; recording a retrospective injury never alters an already-played match's lineup, score, or performance.
-- **Small-squad rule:** 1–11 starters plus optional substitutes (no fixed 11-player or goalkeeper requirement).
+Use Python 3 and a running MySQL server (8.0.16 or later). Run the following commands from the project directory on macOS or Linux.
 
-## 3. Database Overview (17 Tables)
-| Milestone | Table | Primary Key | Key Relationships |
-| :--- | :--- | :--- | :--- |
-| M1 | `CLUB` | `club_id` | Parent of `` `MATCH` `` (home & away), `FOLLOWS`, `CONTRACT`, `TRAINING_SESSION` |
-| M1 | `FAN` | `fan_id` | Parent of `FOLLOWS`, `TICKET_BOOKING` |
-| M1 | `` `MATCH` `` | `match_id` | `home_club_id`, `away_club_id` → `CLUB` (`ON DELETE RESTRICT`) |
-| M1 | `FOLLOWS` | `(fan_id, club_id)` | M:N junction `FAN` ↔ `CLUB` (`ON DELETE CASCADE`) |
-| M1 | `TICKET_BOOKING` | `booking_id` | `fan_id` → `FAN`, `match_id` → `` `MATCH` `` (`ON DELETE RESTRICT`) |
-| M2 | `PLAYER` | `player_id` | Independent player entity (no `club_id`); parent of `CONTRACT`, `ATTENDS`, `AVAILABILITY_RECORD`, `PLAYS_IN` |
-| M2 | `CONTRACT` | `contract_id` | `player_id` → `PLAYER`, `club_id` → `CLUB` (`ON DELETE RESTRICT`) |
-| M2 | `SALARY_PAYMENT` | `(contract_id, salary_month)` | Weak entity of `CONTRACT` (`ON DELETE RESTRICT`) |
-| M2 | `TRAINING_SESSION` | `session_id` | `club_id` → `CLUB` (`ON DELETE RESTRICT`) |
-| M2 | `ATTENDS` | `(player_id, session_id)` | M:N junction `PLAYER` ↔ `TRAINING_SESSION` (`ON DELETE RESTRICT`) |
-| M3 | `AVAILABILITY_RECORD` | `record_id` | `player_id` → `PLAYER` (`ON DELETE RESTRICT`); indexed on `(player_id, start_date)` |
-| M3 | `PLAYS_IN` | `(player_id, match_id)` | M:N junction `PLAYER` ↔ `` `MATCH` `` (`ON DELETE RESTRICT`); indexed on `(match_id, side)` |
-| M4 | `SHORTLISTS` | `(club_id, player_id)` | Private notes and trial details for a club and player |
-| M4 | `TRANSFER_OFFER` | `offer_id` | References the player, buying club and selling club |
-| M4 | `PRODUCT` | `product_id` | Each product belongs to a club |
-| M4 | `` `ORDER` `` | `order_id` | Each order belongs to a fan |
-| M4 | `ORDER_ITEM` | `(order_id, item_no)` | Each line references one order and one product |
-
-## 4. Route & File Map
-```text
-pitchpulse/
-├── app.py                   # Flask app, Jinja filters, error handlers, blueprint registration
-├── auth_routes.py           # /, /login, /logout, CSRF & check_access()
-├── club_routes.py           # /club/dashboard, /club/matches/*, /club/requests/*, /club/ticket-sales
-├── fan_routes.py            # /fan/dashboard, /fan/clubs/*, /fan/following, /fan/matches/*, /fan/bookings/*
-├── players_routes.py        # /club/players/*, /club/contracts/* (Feature 1)
-├── training_routes.py       # /club/training/* (Feature 2)
-├── availability_routes.py   # /club/availability, /club/players/<id>/availability*, /club/availability/<id>/return (Feature 3)
-├── squad_routes.py          # /club/matches/<id>/squad, /club/matches/<id>/performance, /club/player-stats (Feature 5)
-├── scouting_routes.py       # Player search, trials and transfer offers (6)
-├── shop_routes.py           # Products, checkout and orders (9)
-├── form_values.py           # Money and whole-number input checks
-├── selection.py             # Shared get_selection_roster() and cleanup_ineligible_future_selections()
-├── db.py                    # MySQL connection & fetch_one/fetch_all/execute_write helpers
-├── config.example.py        # Copy to config.py (gitignored)
-├── seed.py                  # Safe seeder (plain, --milestone2, --milestone3, or destructive --reset)
-├── database/
-│   ├── schema.sql           # Non-destructive 17-table schema (CREATE TABLE IF NOT EXISTS)
-│   ├── reset_db.sql         # DESTRUCTIVE: drops all 17 tables in child-before-parent order
-│   └── sample_queries.sql   # Read-only representative SQL queries for all 9 features
-├── templates/               # Shared base.html + Bootstrap 5 templates per page
-├── static/                  # Locally bundled Bootstrap 5 CSS/JS + custom style.css
-├── tests/test_final_features.py  # Feature 6 and 9 scenarios called by the main test script
-├── tests/test_pitchpulse.py # Automated MySQL tests (strictly on pitchpulse_test)
-└── VIVA_GUIDE.md            # Complete DBMS, SQL, backend, and viva Q&A guide
-```
-
-## 5. Fresh Installation (Empty MySQL Server)
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
-cp config.example.py config.py   # edit with your local MySQL credentials
-mysql -h 127.0.0.1 -P 3306 -u root < database/schema.sql
+python -m pip install -r requirements.txt
+cp config.example.py config.py
+```
+
+Edit `config.py` with your local MySQL credentials and a private Flask secret key. Keep the database names `pitchpulse` and `pitchpulse_test`. Use the same host, port and MySQL account in the command below. The account needs permission to create the databases.
+
+For a **new installation**, create the tables and load the sample data once.
+
+```bash
+mysql -h 127.0.0.1 -P 3306 -u root -p < database/schema.sql
 python seed.py
-```
-*(Add `-p` after `-u root` if your MySQL `root` user requires a password.)*
-
-## 6. Upgrade an existing installation
-
-From the project folder with your existing `config.py` and local MySQL running, use the following commands.
-
-```bash
-git pull --ff-only origin main
-source .venv/bin/activate
-mysql -h 127.0.0.1 -P 3306 -u root < database/schema.sql
 python app.py
 ```
 
-The additive schema creates missing tables for either a 10-table or 12-table installation. Existing rows are preserved. Use **Club Shop → Products** to list your first jersey. There is no reset or new seed step required. The full fresh seed includes three sample products.
+Open [PitchPulse on localhost](http://127.0.0.1:5000). To start it again, activate the environment and run `python app.py`.
 
-If upgrading from an earlier milestone, the optional `python seed.py --milestone2` and `python seed.py --milestone3` commands only add their respective sample data when the matching tables are empty and the demo prerequisites exist. An older fixture may have passed kickoff. The application works without these samples.
+For an **existing installation**, keep your local `config.py`. Back up the database and apply [schema.sql](database/schema.sql) with the same MySQL command. This creates missing tables and leaves existing rows and table definitions unchanged. Run `SHOW TABLES FROM pitchpulse;` to verify all 17 tables. The app also checks for missing tables at startup.
 
-## 7. Normal Startup (Everyday Use — Does Not Re-Seed)
-```bash
-source .venv/bin/activate
-python app.py
-```
-Open **http://127.0.0.1:5000** in your browser.
+The normal seed command refuses to overwrite existing data. Both `python seed.py --reset` and [reset_db.sql](database/reset_db.sql) **delete data**. Use them only for a disposable installation.
 
-## 8. Isolated Automated Testing (`pitchpulse_test`)
-The test runner drops and recreates the demo tables in `pitchpulse_test`. Automated tests run **strictly** against `pitchpulse_test` (`TEST_DB_NAME` in `config.py`) and abort if `TEST_DB_NAME` is not `pitchpulse_test` or matches `DB_NAME`. Your main `pitchpulse` database is never modified:
+## Sample accounts
+
+Select the matching role on the login page. The sample password is `password123` for the accounts below.
+
+| Role | Email | What to try |
+| --- | --- | --- |
+| Club | barcelona@example.com | View the squad, respond to an offer or ship a fan's order |
+| Club | realmadrid@example.com | Open the shortlist and review an outgoing offer |
+| Fan | dhrubo@example.com | Browse the personal feed, bookings and a customized jersey order |
+| Fan | fan3@example.com | Follow a club to populate the empty feed |
+
+Sample dates are relative to the day the database was seeded. For a new fixture, log in as the home club and send a match request for a future date. Accept it as the away club. A fan can then book tickets, and the home club can see the sale under **Ticket Sales**. Cancelling before kickoff releases the seats.
+
+## Features
+
+| # | Main actions | Flask routes |
+| --- | --- | --- |
+| 1 | Register players, manage contracts and record monthly salaries | [Players](players_routes.py) |
+| 2 | Schedule training, mark attendance and view reports | [Training](training_routes.py) |
+| 3 | Track injuries, suspensions and returns when selecting players | [Availability](availability_routes.py) and [Selection](selection.py) |
+| 4 | Send and answer match requests, publish results and view fixtures | [Club](club_routes.py) and [Fan](fan_routes.py) |
+| 5 | Select starters and substitutes, record performance and compare players | [Squad](squad_routes.py) |
+| 6 | Search players, shortlist candidates, record trials and respond to transfer offers | [Scouting](scouting_routes.py) |
+| 7 | Follow or unfollow clubs and view a personalized feed | [Fan](fan_routes.py) |
+| 8 | Set ticket prices and capacity, book or cancel tickets and track sales | [Club](club_routes.py) and [Fan](fan_routes.py) |
+| 9 | Manage stock, customize jerseys, place orders and track delivery | [Shop](shop_routes.py) |
+
+Accepting an offer records the clubs' decision. Contract changes are handled separately. Each merchandise order belongs to one club and can contain multiple items.
+
+## Database and tests
+
+[app.py](app.py) registers the Flask routes. [auth_routes.py](auth_routes.py) manages login, sessions and role checks. The routes use parameterized SQL with [db.py](db.py) and pass results to [templates](templates/).
+
+The schema has **17 InnoDB tables and 24 foreign keys**. For example, `FOLLOWS` uses the fan and club IDs together as its primary key. `TICKET_BOOKING` stores the price at booking time. Available seats are calculated from capacity and active bookings. Each `ORDER_ITEM` belongs to one order and references one product.
+
+[Sample SQL](database/sample_queries.sql) includes read-only examples for all nine features. The write examples are commented out.
+
+Run the integration tests with the virtual environment active.
+
 ```bash
 python tests/test_pitchpulse.py
 ```
 
-## 9. DESTRUCTIVE: Optional Full Database Reset
-> **WARNING — DESTRUCTIVE COMMANDS:** Permanently deletes all data in `pitchpulse`. Run only when you intentionally want a clean slate.
-
-- **Wipe all 17 tables' rows and re-seed:**
-  ```bash
-  python seed.py --reset
-  ```
-- **Drop all 17 tables, rebuild schema, and re-seed:**
-  ```bash
-  mysql -h 127.0.0.1 -P 3306 -u root < database/reset_db.sql
-  mysql -h 127.0.0.1 -P 3306 -u root < database/schema.sql
-  python seed.py
-  ```
-
-## 10. Demonstration Login Credentials
-All demo accounts use password **`password123`**:
-- **Clubs:** `barcelona@example.com`, `realmadrid@example.com`, `liverpool@example.com`, `mancity@example.com`, `arsenal@example.com`, `bayern@example.com`
-- **Fans:** `dhrubo@example.com`, `fan2@example.com`, `fan3@example.com`
+The suite rebuilds the separate `pitchpulse_test` database. It checks the schema, permissions, forms, business rules and concurrent bookings.

@@ -22,7 +22,8 @@ import sys
 from werkzeug.security import generate_password_hash
 
 import config
-from db import get_db_connection
+from db import TABLES_IN_DELETE_ORDER, get_db_connection
+from shop_routes import save_order
 
 DEMO_PASSWORD = "password123"
 
@@ -38,26 +39,6 @@ MILESTONE2_TABLES_DELETE_ORDER = (
 MILESTONE3_TABLES_DELETE_ORDER = (
     "PLAYS_IN",
     "AVAILABILITY_RECORD",
-)
-
-TABLES_IN_DELETE_ORDER = (
-    "ORDER_ITEM",
-    "`ORDER`",
-    "PRODUCT",
-    "TRANSFER_OFFER",
-    "SHORTLISTS",
-    "PLAYS_IN",
-    "AVAILABILITY_RECORD",
-    "ATTENDS",
-    "TRAINING_SESSION",
-    "SALARY_PAYMENT",
-    "CONTRACT",
-    "PLAYER",
-    "TICKET_BOOKING",
-    "FOLLOWS",
-    "`MATCH`",
-    "FAN",
-    "CLUB",
 )
 
 COMPOSITE_PK_TABLES = ("ORDER_ITEM", "SHORTLISTS", "PLAYS_IN", "ATTENDS", "SALARY_PAYMENT", "FOLLOWS")
@@ -187,7 +168,7 @@ def insert_milestone2_data(cursor, today):
             (contract_ids[c_key], salary_month, amount, paid_on),
         )
 
-    # 4. Training sessions (past, past unmarked for live viva entry, and future)
+    # 4. Training sessions (past, past unmarked for manual entry, and future)
     sessions_spec = [
         # Barcelona: 5 past sessions (session 5 left unmarked!) + 1 future session
         ("b_s1", -14, time(9, 30), time(11, 0), "Ciutat Esportiva Pitch 1", "Ball Possession & Pressing", barca_id),
@@ -216,7 +197,7 @@ def insert_milestone2_data(cursor, today):
     # Note: Ter Stegen has 5 eligible started sessions (b_s1..b_s5_unmarked):
     #   2 Present (b_s1, b_s3), 1 Late (b_s2), 1 Absent (b_s4), 1 Unmarked (b_s5_unmarked)
     #   => 3 attended / 4 marked = 75.00% (exact worked example!).
-    # Note: b_s5_unmarked has ZERO rows so it is ready for live attendance entry during the viva.
+    # Note: b_s5_unmarked has ZERO rows so it is ready for live attendance entry.
     attendance_rows = [
         ("ter_stegen", "b_s1", "Present"),
         ("pedri", "b_s1", "Present"),
@@ -373,7 +354,7 @@ def insert_milestone3_data(cursor, today):
 
     # 4. Insert PLAYS_IN rows for the completed Barcelona 2-1 Real Madrid match
     # Barcelona (Home): recorded performance matching official score (2 goals, 1 assist)
-    # Real Madrid (Away): saved lineup with all 5 performance fields NULL for live viva entry
+    # Real Madrid (Away): saved lineup with all 5 performance fields NULL for manual entry
     plays_in_rows = [
         (ter_stegen["player_id"], completed_match_id, "Home", "Starter", "Goalkeeper", 90, 0, 0, 0, 0),
         (pedri["player_id"], completed_match_id, "Home", "Starter", "Midfielder", 90, 2, 0, 0, 0),
@@ -476,6 +457,48 @@ def seed_milestone2_only(database_name=None):
         connection.close()
 
 
+def insert_market_data(cursor, today, club_ids, fan_ids):
+    """Give both clubs and a fan a transaction they can view immediately."""
+    barcelona = club_ids["Barcelona"]
+    madrid = club_ids["Real Madrid"]
+    pedri = _find_unique_contracted_player(cursor, barcelona, "Pedri Gonzalez", today)
+    cursor.execute(
+        """
+        INSERT INTO SHORTLISTS (club_id, player_id, added_on, priority, note, trial_date, trial_result)
+        VALUES (%s, %s, %s, 'High', 'Creative midfielder', %s, 'Excellent passing')
+        """,
+        (madrid, pedri["player_id"], today - timedelta(days=7), today - timedelta(days=2)),
+    )
+    cursor.execute(
+        """
+        INSERT INTO TRANSFER_OFFER (offer_date, transfer_fee, player_id, buying_club_id, selling_club_id)
+        VALUES (%s, %s, %s, %s, %s)
+        """,
+        (today, Decimal("50000000.00"), pedri["player_id"], madrid, barcelona),
+    )
+
+    products = [
+        ("Home jersey", "Jersey", "M", Decimal("65.00"), 6, barcelona),
+        ("Club scarf", "Scarf", "One size", Decimal("15.50"), 11, barcelona),
+        ("Away jersey", "Jersey", "L", Decimal("60.00"), 4, madrid),
+    ]
+    product_ids = {}
+    for product in products:
+        cursor.execute(
+            "INSERT INTO PRODUCT (name, category, size, price, stock_qty, club_id) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            product,
+        )
+        product_ids[product[0]] = cursor.lastrowid
+
+    # Use the same checkout as the shop so stock is reduced exactly once.
+    items = [
+        (product_ids["Home jersey"], 1, Decimal("65.00"), "ARIF", 8),
+        (product_ids["Club scarf"], 1, Decimal("15.50"), None, None),
+    ]
+    save_order(cursor, fan_ids["dhrubo@example.com"], items)
+
+
 def seed_database(database_name=None, reset=False):
     """Insert full demonstration data for all milestones into the target database.
 
@@ -526,8 +549,8 @@ def seed_database(database_name=None, reset=False):
         # 2. Fans (3)
         fans = [
             ("Dhrubo", "dhrubo@example.com"),
-            ("fan one", "fan2@example.com"),
-            ("fan two", "fan3@example.com"),
+            ("Aisha Rahman", "fan2@example.com"),
+            ("Rafiq Islam", "fan3@example.com"),
         ]
         fan_ids = {}
         for name, email in fans:
@@ -618,17 +641,8 @@ def seed_database(database_name=None, reset=False):
         # 7. Milestone 3 sample data (availability records and match lineups/performance)
         insert_milestone3_data(cursor, today)
 
-        # 8. Club shops. The remaining demo steps are performed through the forms.
-        products = [
-            ("Home jersey", "Jersey", "M", "65.00", 5, club_ids["Barcelona"]),
-            ("Club scarf", "Scarf", "One size", "15.50", 10, club_ids["Barcelona"]),
-            ("Away jersey", "Jersey", "L", "60.00", 4, club_ids["Real Madrid"]),
-        ]
-        cursor.executemany(
-            "INSERT INTO PRODUCT (name, category, size, price, stock_qty, club_id) "
-            "VALUES (%s, %s, %s, %s, %s, %s)",
-            products,
-        )
+        # 8. Scouting, an incoming transfer offer and a merchandise order
+        insert_market_data(cursor, today, club_ids, fan_ids)
 
         connection.commit()
         print(f"Database '{target_db}' seeded successfully! (Demo password: {DEMO_PASSWORD})")

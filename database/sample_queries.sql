@@ -12,12 +12,12 @@ USE pitchpulse;
 -- ============================================================
 
 -- 1. Club Login Lookup (explicit table, parameterized in Flask)
-SELECT club_id AS id, name, email, password_hash
+SELECT club_id AS id, name, email
 FROM CLUB
 WHERE email = 'barcelona@example.com';
 
 -- 2. Fan Login Lookup
-SELECT fan_id AS id, name, email, password_hash
+SELECT fan_id AS id, name, email
 FROM FAN
 WHERE email = 'dhrubo@example.com';
 
@@ -340,7 +340,7 @@ WHERE ar.player_id = 2
 ORDER BY ar.start_date DESC, ar.record_id DESC;
 
 -- 10h. Matchday Selection Roster for an Upcoming Fixture Using NOT EXISTS
--- Sample: club_id = 1 (Barcelona) on the upcoming Barcelona vs Real Madrid match (match_id = 4).
+-- Sample: club_id = 1 (Barcelona) on its next confirmed fixture.
 -- JOIN CONTRACT checks inclusive coverage on m.match_date; NOT EXISTS checks AVAILABILITY_RECORD
 -- so an open incident (actual_return IS NULL) or overlapping absence blocks selection.
 SELECT
@@ -362,7 +362,15 @@ JOIN CONTRACT AS c
    AND c.end_date >= m.match_date
 JOIN PLAYER AS p
     ON p.player_id = c.player_id
-WHERE m.match_id = 4
+WHERE m.match_id = (
+    SELECT upcoming.match_id
+    FROM `MATCH` AS upcoming
+    WHERE upcoming.request_status = 'Accepted'
+      AND (upcoming.home_club_id = 1 OR upcoming.away_club_id = 1)
+      AND TIMESTAMP(upcoming.match_date, upcoming.kickoff_time) > NOW()
+    ORDER BY upcoming.match_date, upcoming.kickoff_time, upcoming.match_id
+    LIMIT 1
+)
 ORDER BY c.jersey_no ASC, p.name ASC;
 
 
@@ -427,11 +435,11 @@ GROUP BY p.player_id, p.name, p.position
 ORDER BY p.name ASC;
 
 
--- Feature 6. Barcelona's private trial list (club 1 on a fresh seed).
+-- Feature 6. Real Madrid's private trial list (club 2 on a fresh seed).
 SELECT p.name, s.priority, s.note, s.trial_date, s.trial_result
 FROM SHORTLISTS AS s
 JOIN PLAYER AS p ON p.player_id = s.player_id
-WHERE s.club_id = 1
+WHERE s.club_id = 2
 ORDER BY s.priority, p.name;
 
 -- Two aliases give the buying and selling clubs their own names.

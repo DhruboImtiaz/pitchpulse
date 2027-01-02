@@ -179,7 +179,14 @@ def shop():
         ORDER BY c.name, p.name, p.size
         """
     )
-    return render_template("shop.html", products=products)
+    # Keep the alphabetical order from SQL and give each club its own checkout.
+    club_products = {}
+    for product in products:
+        club_id = product["club_id"]
+        if club_id not in club_products:
+            club_products[club_id] = []
+        club_products[club_id].append(product)
+    return render_template("shop.html", club_products=club_products)
 
 
 @shop_bp.route("/fan/shop/<int:club_id>/order", methods=["POST"])
@@ -239,12 +246,17 @@ def get_orders(club_id=None, fan_id=None):
         JOIN ORDER_ITEM AS i ON i.order_id = o.order_id
         JOIN PRODUCT AS p ON p.product_id = i.product_id
         JOIN CLUB AS c ON c.club_id = p.club_id
-        WHERE c.club_id = %s OR o.fan_id = %s
-        ORDER BY o.order_id DESC, i.item_no
     """
-    # Only one of the two IDs is supplied by the route. The other is NULL.
+    if club_id is not None:
+        query += " WHERE c.club_id = %s"
+        params = (club_id,)
+    else:
+        query += " WHERE o.fan_id = %s"
+        params = (fan_id,)
+    query += " ORDER BY o.order_id DESC, i.item_no"
+
     orders = {}
-    for row in fetch_all(query, (club_id, fan_id)):
+    for row in fetch_all(query, params):
         order_id = row["order_id"]
         if order_id not in orders:
             orders[order_id] = {

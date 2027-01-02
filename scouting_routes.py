@@ -291,6 +291,7 @@ def respond_to_offer(offer_id):
         )
         contract = cursor.fetchone()
         if not contract:
+            connection.rollback()
             flash("You no longer hold this player's contract.", "warning")
             return redirect(back)
 

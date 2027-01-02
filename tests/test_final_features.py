@@ -24,6 +24,11 @@ def check_final_features(check, today, login_as, get_csrf):
         fields["csrf_token"] = get_csrf(client)
         return client.post(path, data=fields, follow_redirects=True)
 
+    # The initial order and offer belong to the sample data.
+    check("Fan can view the sample jersey", "ARIF" in fan.get("/fan/orders").get_data(as_text=True))
+    check("Barcelona has an incoming offer", "Pedri Gonzalez" in barca.get("/club/transfers").get_data(as_text=True))
+    check("Real Madrid sees the trial", "Pedri Gonzalez" in madrid.get("/club/scouting?shortlist=1").get_data(as_text=True))
+
     # Roles and navigation
     public = app.test_client()
     for path in ("/club/scouting", "/club/scouting/7", "/club/transfers", "/club/products", "/club/orders"):
@@ -42,11 +47,11 @@ def check_final_features(check, today, login_as, get_csrf):
     post(barca, trial, priority="High", trial_result="No date")
     post(barca, trial, priority="Low", trial_date=str(today + timedelta(days=1)), trial_result="Too early")
     post(madrid, trial, priority="High")
-    check("CSRF, invalid trials and own player blocked", not fetch_all("SELECT * FROM SHORTLISTS"))
+    check("CSRF, invalid trials and own player blocked", not fetch_all("SELECT * FROM SHORTLISTS WHERE player_id = 7"))
 
     post(barca, trial, priority="Medium", trial_date=str(today))
     post(barca, trial, priority="High", trial_date=str(today), trial_result="Excellent", note="Private report")
-    entries = fetch_all("SELECT * FROM SHORTLISTS")
+    entries = fetch_all("SELECT * FROM SHORTLISTS WHERE player_id = 7")
     check("Editing a trial keeps one record", len(entries) == 1 and entries[0]["trial_result"] == "Excellent")
     check("Private notes stay private", "Private report" not in arsenal.get("/club/scouting").get_data(as_text=True))
     post(arsenal, trial, priority="Low")
@@ -59,29 +64,29 @@ def check_final_features(check, today, login_as, get_csrf):
     for fee in ("NaN", "-1", "1.999", "10000000000"):
         post(barca, send, transfer_fee=fee)
     barca.post(send, data={"transfer_fee": "50"})
-    check("No offer without shortlist, token or valid fee", not fetch_all("SELECT * FROM TRANSFER_OFFER"))
+    check("No offer without shortlist, token or valid fee", not fetch_all("SELECT * FROM TRANSFER_OFFER WHERE player_id = 7"))
     post(barca, send, transfer_fee="123.45", selling_club_id="5", buying_club_id="4")
     post(barca, send, transfer_fee="124")
-    offers = fetch_all("SELECT * FROM TRANSFER_OFFER")
+    offers = fetch_all("SELECT * FROM TRANSFER_OFFER WHERE player_id = 7")
     check("No duplicate pending bid", len(offers) == 1)
     check("Club IDs from session and contract", offers[0]["buying_club_id"] == 1 and offers[0]["selling_club_id"] == 2)
     check("Unrelated club cannot read offers", "123.45" not in arsenal.get("/club/transfers").get_data(as_text=True))
-    respond = "/club/transfers/1/respond"
+    respond = "/club/transfers/2/respond"
     check("Only seller can respond", post(barca, respond, decision="Accepted").status_code == 403)
     madrid.post(respond, data={"decision": "Accepted"})
     post(madrid, respond, decision="Invalid")
-    check("Bad decision leaves offer pending", fetch_one("SELECT status FROM TRANSFER_OFFER")["status"] == "Pending")
+    check("Bad decision leaves offer pending", fetch_one("SELECT status FROM TRANSFER_OFFER WHERE offer_id = 2")["status"] == "Pending")
     post(madrid, respond, decision="Rejected")
     post(madrid, respond, decision="Accepted")
-    first = fetch_one("SELECT * FROM TRANSFER_OFFER WHERE offer_id = 1")
+    first = fetch_one("SELECT * FROM TRANSFER_OFFER WHERE offer_id = 2")
     check("Rejection is final and dated", first["status"] == "Rejected" and first["responded_on"] == today)
 
     post(barca, send, transfer_fee="200")
     post(arsenal, trial, priority="High")
     post(arsenal, send, transfer_fee="210")
-    post(madrid, "/club/transfers/2/respond", decision="Accepted")
+    post(madrid, "/club/transfers/3/respond", decision="Accepted")
     post(arsenal, send, transfer_fee="230")
-    decisions = fetch_all("SELECT status FROM TRANSFER_OFFER ORDER BY offer_id")
+    decisions = fetch_all("SELECT status FROM TRANSFER_OFFER WHERE player_id = 7 ORDER BY offer_id")
     check("One accepted offer closes competing bids",
           [row["status"] for row in decisions] == ["Rejected", "Accepted", "Rejected"])
     check("Acceptance leaves the contract intact",
@@ -89,9 +94,9 @@ def check_final_features(check, today, login_as, get_csrf):
     post(barca, "/club/scouting/6", priority="Medium")
     post(barca, "/club/scouting/6/offer", transfer_fee="100")
     post(madrid, "/club/contracts/6/end")
-    post(madrid, "/club/transfers/4/respond", decision="Accepted")
+    post(madrid, "/club/transfers/5/respond", decision="Accepted")
     check("An ended contract cannot be used to accept a bid",
-          fetch_one("SELECT status FROM TRANSFER_OFFER WHERE offer_id = 4")["status"] == "Pending")
+          fetch_one("SELECT status FROM TRANSFER_OFFER WHERE offer_id = 5")["status"] == "Pending")
 
     # Product ownership, stock and purchase prices
     products = "/club/products"
@@ -118,9 +123,9 @@ def check_final_features(check, today, login_as, get_csrf):
     ):
         post(fan, order, **invalid)
     check("Failed checkout leaves stock and orders untouched",
-          stock(1) == 5 and stock(2) == 10 and not fetch_all("SELECT * FROM `ORDER`"))
+          stock(1) == 5 and stock(2) == 10 and len(fetch_all("SELECT * FROM `ORDER`")) == 1)
     post(fan, order, quantity_1="2", name_1="NOVA", number_1="10", quantity_2="1", price="1", fan_id="2")
-    lines = fetch_all("SELECT * FROM ORDER_ITEM ORDER BY item_no")
+    lines = fetch_all("SELECT * FROM ORDER_ITEM WHERE order_id = 2 ORDER BY item_no")
     check("One order has two numbered items", len(lines) == 2 and lines[0]["item_no"] == 1 and lines[1]["item_no"] == 2)
     check("Jersey printing saved", lines[0]["custom_name"] == "NOVA" and lines[0]["custom_number"] == 10)
     check("Price comes from the product", lines[0]["unit_price"] == Decimal("65.00"))
@@ -132,9 +137,9 @@ def check_final_features(check, today, login_as, get_csrf):
     check("Price changes preserve order total", "$145.50" in fan.get("/fan/orders").get_data(as_text=True))
 
     def status():
-        return fetch_one("SELECT status FROM `ORDER` WHERE order_id = 1")["status"]
+        return fetch_one("SELECT status FROM `ORDER` WHERE order_id = 2")["status"]
 
-    advance = "/club/orders/1/advance"
+    advance = "/club/orders/2/advance"
     post(madrid, advance, status="Placed")
     post(barca, advance, status="Shipped")
     barca.post(advance, data={"status": "Placed"})

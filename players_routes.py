@@ -251,7 +251,7 @@ def register_player():
         "jersey_no": "",
     }
 
-    if request.method == "GET":
+    if request.method in ("GET", "HEAD"):
         return render_template("register_player.html", form_data=form_data, positions=VALID_POSITIONS)
 
     if not is_valid_csrf():
@@ -456,7 +456,7 @@ def create_subsequent_contract(player_id):
         "jersey_no": "",
     }
 
-    if request.method == "GET":
+    if request.method in ("GET", "HEAD"):
         return render_template(
             "contract_form.html",
             player=player,
@@ -581,7 +581,7 @@ def renew_contract(contract_id):
         return redirect(url_for("players.list_contracts"))
 
     new_end_raw = ""
-    if request.method == "GET":
+    if request.method in ("GET", "HEAD"):
         return render_template("renew_contract.html", contract=contract, new_end_date=new_end_raw)
 
     if not is_valid_csrf():

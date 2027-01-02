@@ -205,7 +205,7 @@ def create_match():
         "capacity": "",
     }
 
-    if request.method == "GET":
+    if request.method in ("GET", "HEAD"):
         return render_template("create_match.html", opponents=opponents, form_data=form_data)
 
     if not is_valid_csrf():
@@ -481,7 +481,7 @@ def record_result(match_id):
         flash("The result for this match has already been recorded.", "warning")
         return redirect(url_for("club.club_matches"))
 
-    if request.method == "GET":
+    if request.method in ("GET", "HEAD"):
         return render_template("record_result.html", match=match)
 
     if not is_valid_csrf():

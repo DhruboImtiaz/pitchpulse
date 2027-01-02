@@ -18,6 +18,7 @@ from decimal import Decimal
 from flask import Flask, render_template
 
 import config
+from db import check_database
 from auth_routes import auth_bp, get_csrf_token
 from availability_routes import availability_bp
 from club_routes import club_bp
@@ -102,4 +103,5 @@ def internal_server_error(_error):
 
 
 if __name__ == "__main__":
+    check_database()
     app.run(host="127.0.0.1", port=5000, debug=False)

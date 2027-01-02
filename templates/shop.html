@@ -6,7 +6,7 @@
     <a class="btn btn-outline-secondary" href="{{ url_for('shop.my_orders') }}">My Orders</a>
 </div>
 <p class="text-muted">Order from one club at a time. Leave quantities at zero to skip items. Jersey printing is optional.</p>
-{% for club_id, items in products | groupby('club_id') %}
+{% for club_id, items in club_products.items() %}
 <form class="card shadow-sm mb-4" method="post" action="{{ url_for('shop.place_order', club_id=club_id) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="card-header bg-white"><h2 class="h5 mb-0">{{ items[0].club_name }}</h2></div>

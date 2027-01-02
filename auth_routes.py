@@ -55,7 +55,7 @@ def index():
 @auth_bp.route("/login", methods=["GET", "POST"])
 def login():
     """Authenticate a Club or Fan against the corresponding database table."""
-    if request.method == "GET":
+    if request.method in ("GET", "HEAD"):
         if session.get("role") in ("club", "fan"):
             return redirect(url_for("auth.index"))
         return render_template("login.html", selected_role="club", email="")

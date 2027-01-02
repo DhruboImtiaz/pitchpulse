@@ -275,6 +275,14 @@ def run_all_tests():
     tables_after_m2 = {list(r.values())[0].upper() for r in db.fetch_all("SHOW TABLES")}
     check("UPG-1. 5-table DB upgraded cleanly to 10 tables", len(tables_after_m2) == 10, f"tables={tables_after_m2}")
 
+    try:
+        db.check_database()
+    except SystemExit as error:
+        message = str(error)
+        check("Startup lists missing tables", "PLAYS_IN" in message and "ORDER_ITEM" in message)
+    else:
+        check("Startup rejects an incomplete database", False)
+
     # Reapplying 10-table schema is harmless and preserves rows
     apply_schema_to_test_db(limit_tables=10)
     clubs_surviving = db.fetch_one("SELECT COUNT(*) AS cnt FROM CLUB")["cnt"]
@@ -364,6 +372,11 @@ def run_all_tests():
     # FRESH 17-TABLE INSTALLATION FOR THE FULL SUITE
     # ============================================================
     setup_fresh_test_database()
+
+    db.check_database()
+    for table in TABLES_IN_DELETE_ORDER:
+        row = db.fetch_one(f"SELECT COUNT(*) AS n FROM {table}")
+        check(f"Sample rows in {table}", row["n"] > 0)
 
     reseed_blocked = seed_database(database_name=EXPECTED_TEST_DB, reset=False)
     check("00. seed_database(reset=False) refuses to overwrite existing data", reseed_blocked is False)

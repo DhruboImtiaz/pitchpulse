@@ -298,7 +298,7 @@ def book_ticket(match_id):
 
     fan_id = session["user_id"]
 
-    if request.method == "GET":
+    if request.method in ("GET", "HEAD"):
         return show_booking_form(match_id)
 
     # POST: Validate CSRF and requested quantity before starting the transaction

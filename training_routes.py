@@ -80,7 +80,7 @@ def create_session():
         "focus": "",
     }
 
-    if request.method == "GET":
+    if request.method in ("GET", "HEAD"):
         return render_template("training_form.html", form_data=form_data)
 
     if not is_valid_csrf():
@@ -230,7 +230,7 @@ def session_attendance(session_id):
     """
     eligible_players = fetch_all(eligible_query, (session_id, club_id))
 
-    if request.method == "GET":
+    if request.method in ("GET", "HEAD"):
         return render_template(
             "training_attendance.html",
             training_session=training_session,

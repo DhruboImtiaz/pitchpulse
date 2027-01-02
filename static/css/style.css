@@ -60,3 +60,23 @@ body {
     border-color: #0f3f22;
     color: #ffffff;
 }
+
+.navbar-pitchpulse .nav-link,
+.navbar-pitchpulse .btn {
+    white-space: nowrap;
+}
+
+.table td {
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 767px) {
+    main .d-flex.justify-content-between {
+        flex-wrap: wrap;
+        gap: 0.75rem;
+    }
+
+    .table-responsive .table {
+        min-width: 34rem;
+    }
+}

@@ -2,9 +2,19 @@
 {% block title %}Club Dashboard - PitchPulse{% endblock %}
 
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
+<div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-4">
     <h1 class="h3 page-title mb-0">{{ session.get('name') }} Dashboard</h1>
     <a href="{{ url_for('club.create_match') }}" class="btn btn-pitch">+ Create Match Request</a>
+</div>
+
+<div class="d-flex flex-wrap gap-2 mb-4">
+    <a href="{{ url_for('players.players_list') }}" class="btn btn-sm btn-outline-success">Players</a>
+    <a href="{{ url_for('availability.availability_overview') }}" class="btn btn-sm btn-outline-success">Availability</a>
+    <a href="{{ url_for('squad.player_stats') }}" class="btn btn-sm btn-outline-success">Player stats</a>
+    <a href="{{ url_for('scouting.scouting') }}" class="btn btn-sm btn-outline-success">Scouting</a>
+    <a href="{{ url_for('scouting.transfers') }}" class="btn btn-sm btn-outline-success">Transfer offers</a>
+    <a href="{{ url_for('shop.products') }}" class="btn btn-sm btn-outline-success">Products</a>
+    <a href="{{ url_for('shop.club_orders') }}" class="btn btn-sm btn-outline-success">Orders</a>
 </div>
 
 <div class="row g-3 mb-4">
@@ -13,6 +23,7 @@
             <div class="card-body">
                 <div class="text-muted small">Upcoming Confirmed Matches</div>
                 <div class="stat-value">{{ upcoming_count }}</div>
+                <a href="{{ url_for('club.club_matches') }}" class="small text-success text-decoration-none">View matches and squads &rarr;</a>
             </div>
         </div>
     </div>

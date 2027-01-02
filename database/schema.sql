@@ -330,8 +330,10 @@ CREATE TABLE IF NOT EXISTS SHORTLISTS (
     trial_date DATE NULL,
     trial_result VARCHAR(255) NULL,
     PRIMARY KEY (club_id, player_id),
-    FOREIGN KEY (club_id) REFERENCES CLUB(club_id) ON DELETE CASCADE,
-    FOREIGN KEY (player_id) REFERENCES PLAYER(player_id) ON DELETE CASCADE,
+    CONSTRAINT fk_shortlists_club
+        FOREIGN KEY (club_id) REFERENCES CLUB(club_id) ON DELETE CASCADE,
+    CONSTRAINT fk_shortlists_player
+        FOREIGN KEY (player_id) REFERENCES PLAYER(player_id) ON DELETE CASCADE,
     CONSTRAINT chk_trial_date CHECK (trial_result IS NULL OR trial_date IS NOT NULL)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -346,9 +348,12 @@ CREATE TABLE IF NOT EXISTS TRANSFER_OFFER (
     buying_club_id INT UNSIGNED NOT NULL,
     selling_club_id INT UNSIGNED NOT NULL,
     PRIMARY KEY (offer_id),
-    FOREIGN KEY (player_id) REFERENCES PLAYER(player_id) ON DELETE RESTRICT,
-    FOREIGN KEY (buying_club_id) REFERENCES CLUB(club_id) ON DELETE RESTRICT,
-    FOREIGN KEY (selling_club_id) REFERENCES CLUB(club_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_transfer_player
+        FOREIGN KEY (player_id) REFERENCES PLAYER(player_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_transfer_buyer
+        FOREIGN KEY (buying_club_id) REFERENCES CLUB(club_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_transfer_seller
+        FOREIGN KEY (selling_club_id) REFERENCES CLUB(club_id) ON DELETE RESTRICT,
     CONSTRAINT chk_transfer_clubs CHECK (buying_club_id <> selling_club_id),
     CONSTRAINT chk_transfer_fee CHECK (transfer_fee >= 0),
     CONSTRAINT chk_offer_response CHECK (
@@ -367,7 +372,8 @@ CREATE TABLE IF NOT EXISTS PRODUCT (
     stock_qty INT UNSIGNED NOT NULL,
     club_id INT UNSIGNED NOT NULL,
     PRIMARY KEY (product_id),
-    FOREIGN KEY (club_id) REFERENCES CLUB(club_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_product_club
+        FOREIGN KEY (club_id) REFERENCES CLUB(club_id) ON DELETE RESTRICT,
     CONSTRAINT chk_product_price CHECK (price > 0),
     CONSTRAINT chk_product_name CHECK (CHAR_LENGTH(TRIM(name)) > 0),
     CONSTRAINT chk_product_size CHECK (CHAR_LENGTH(TRIM(size)) > 0)
@@ -380,7 +386,8 @@ CREATE TABLE IF NOT EXISTS `ORDER` (
     status ENUM('Placed', 'Shipped', 'Delivered') NOT NULL DEFAULT 'Placed',
     fan_id INT UNSIGNED NOT NULL,
     PRIMARY KEY (order_id),
-    FOREIGN KEY (fan_id) REFERENCES FAN(fan_id) ON DELETE RESTRICT
+    CONSTRAINT fk_order_fan
+        FOREIGN KEY (fan_id) REFERENCES FAN(fan_id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 17. Item numbers restart at 1 within each order.
@@ -393,8 +400,10 @@ CREATE TABLE IF NOT EXISTS ORDER_ITEM (
     custom_number TINYINT UNSIGNED NULL,
     product_id INT UNSIGNED NOT NULL,
     PRIMARY KEY (order_id, item_no),
-    FOREIGN KEY (order_id) REFERENCES `ORDER`(order_id) ON DELETE RESTRICT,
-    FOREIGN KEY (product_id) REFERENCES PRODUCT(product_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_order_item_order
+        FOREIGN KEY (order_id) REFERENCES `ORDER`(order_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_order_item_product
+        FOREIGN KEY (product_id) REFERENCES PRODUCT(product_id) ON DELETE RESTRICT,
     CONSTRAINT chk_item_no CHECK (item_no > 0),
     CONSTRAINT chk_item_quantity CHECK (quantity > 0),
     CONSTRAINT chk_item_price CHECK (unit_price > 0),
